@@ -54,9 +54,8 @@ Dolby profiles and levels pages, mp4ra, the Apple HLS authoring specification.
    ("Dolby Vision RPU Data", escaped) and the parsed one ("Dolby Vision Metadata"); for AV1 only
    the parsed one, and only when the decoder's profile is 10 (the default without a `dvvC`): a
    profile 8 `dvvC` on an AV1 track makes FFmpeg read the payload as an HEVC RPU, log "RPU
-   validation failed" and export nothing.
-   FFmpeg ignores RPU parse errors; with `-err_detect crccheck` a CRC mismatch is only logged,
-   and only `crccheck+explode` drops the RPU (IMPL).
+   validation failed" and export nothing. FFmpeg ignores RPU parse errors; with `-err_detect
+   crccheck` a CRC mismatch is only logged, and only `crccheck+explode` drops the RPU (IMPL).
 6. **FFmpeg version and decoder.** The AV1 T.35 Dolby Vision parse is in recent FFmpeg only
    (`libdav1d.c`, `itut35.c`); Debian 12's FFmpeg 5.1.3 predates it, so CI builds a second,
    pinned FFmpeg for the AV1 tests. FFmpeg's native AV1 decoder needs hardware acceleration,
@@ -123,15 +122,15 @@ with its 8.4 preset (an 8-piece luma polynomial and order-3 MMR chroma) with L1,
 L8, L9, L11 and L254 blocks and scene cuts at known frames; x265 HLG Main 10 encodes;
 `inject-rpu`. 8.1 and profile 5 RPUs also come from `generate`. `generate` cannot make profile
 7, so profile 7 is a byte-built RPU (with NLQ fields) and a byte-built `dvcC` in the unit
-tests. dovi_tool and FFmpeg are pinned and checked by SHA-256; they run in CI only and are
-never dependencies.
+tests. dovi_tool, FFmpeg, x265, the AV1 encoder and the oracle are pinned, checked by SHA-256
+where downloaded, and run in CI only; they are never dependencies.
 
 1. Parse then write gives the same bytes for every fixture RPU (8.4, 8.1, 5).
 2. Our field dump (`examples/dump.rs`) equals, line for line, the dump of a CI-only oracle on
    the pinned `dolby_vision` crate (below), which flattens that crate's own serialization so no
    field is left out.
 3. HEVC carriage: an x265 HLG stream with our NAL 62 at the end of each access unit;
-   `ffmpeg -bsf:v hevc_mp4toannexb` into `dovi_tool extract-rpu` gives our RPU bytes; ffprobe
+   `dovi_tool extract-rpu` on that Annex B stream gives our RPU bytes; ffprobe
    with `-err_detect crccheck+explode` shows the RPU on every frame.
 4. AV1 carriage: a libaom AV1 encode of the HLG fixture as IVF, with our T.35 OBU before each frame
    header OBU (a test-only helper). ffprobe with `-c:v libdav1d -err_detect crccheck+explode`
