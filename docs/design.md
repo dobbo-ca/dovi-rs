@@ -76,9 +76,10 @@ Dolby profiles and levels pages, mp4ra, the Apple HLS authoring specification.
 ## Crate layout and API
 
 Edition 2024, toolchain 1.99.1, `#![forbid(unsafe_code)]` (the work per RPU is small; no SIMD),
-no dependencies. `Limits { max_alloc, max_threads }`; no thread is spawned. Every entry point
-takes `&Limits` and a cancel flag (`&AtomicBool`). Checked arithmetic, no panic paths. One RPU
-is at most 64 KiB, and each call stays within `max_alloc`.
+no dependencies. `Limits { max_alloc, max_threads }`; no thread is spawned. Every function
+that parses, writes or scans takes `&Limits` and a cancel flag (`&AtomicBool`); `level` takes
+only `&Limits`; getters on a parsed value (`Rpu::profile`) take neither. Checked arithmetic, no
+panic paths. One RPU is at most 64 KiB, and each call stays within `max_alloc`.
 
 Bytes in, bytes out; nothing reads a file.
 
