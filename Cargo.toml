@@ -1,0 +1,18 @@
+[package]
+name = "dovi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "Apache-2.0"
+repository = "https://github.com/dobbo-ca/dovi-rs"
+description = "Dolby Vision RPU reader and writer with strict resource limits, and its HEVC and AV1 carriage. No dependencies, no unsafe code."
+keywords = ["dolby-vision", "hdr", "rpu", "hevc", "av1"]
+categories = ["multimedia::video", "parser-implementations"]
+publish = false
+exclude = ["/.github", "/tests/fuzz"]
+
+# No dependencies.
+
+# One codegen unit, so the parse and write loops inline across modules.
+[profile.release]
+codegen-units = 1

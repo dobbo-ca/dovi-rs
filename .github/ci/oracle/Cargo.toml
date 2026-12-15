@@ -1,0 +1,21 @@
+# The oracle of the gate: the pinned dolby_vision crate, called by a small binary.
+#
+# This directory is its own workspace (the empty [workspace] table below), so it is not part of
+# the dovi crate. Its Cargo.lock is committed and CI builds it with --locked; nothing else
+# depends on it.
+[package]
+name = "oracle"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "oracle"
+path = "src/main.rs"
+
+[dependencies]
+dolby_vision = { version = "=3.4.0", features = ["serde"] }
+# preserve_order keeps the field order of the crate's serialization, which the dump order follows.
+serde_json = { version = "=1.0.149", features = ["preserve_order"] }
+
+[workspace]
