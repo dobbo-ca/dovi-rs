@@ -153,7 +153,7 @@ Bytes in, bytes out; nothing reads a file.
   kept frame after it is lost. If that next kept frame has no DM data, the flag has no frame to
   go on: `Unsupported(SceneCut)`. L5 offsets are scaled by the width or height factor (round
   half up, clamped to 8191); a frame without L5 gets none. L1, L3 and L4 are kept byte for
-  byte, scaled or not: there is no public definition of Dolby's L1 statistic (owner decision,
+  byte, scaled or not: there is no public definition of Dolby's L1 statistic (decision of
   2026-12-15). `affected_dm_metadata_id` and `current_dm_metadata_id` are copied. Expected
   caller behaviour: an `Unsupported` error from the rewrite means the copy is written without
   Dolby Vision metadata, not that the copy fails.
@@ -201,4 +201,4 @@ where downloaded, and run in CI only; they are never dependencies.
    `-err_detect crccheck+explode`. A report, not a gate, gives per kept frame how far our L1
    number (above) on the copy frame is from the same number on the source frame.
 
-Fuzz targets (weekly): `rpu`, then `hevc`, `av1` and `config`.
+Fuzz targets (weekly): `rpu`, then `hevc`, `av1`, `config` and `rewrite`.

@@ -17,5 +17,7 @@ image, and none of them is linked into the crate. The FFmpeg stage is cached wit
 layers and is reused while its pinned versions, build script, base image and cache entry are
 unchanged. Gate row 4 (AV1) uses this same build, with no new dependency: `ffmpeg` encodes the
 test pattern with libaom (`libaom-av1`, IVF output) and `ffprobe` decodes with libdav1d
-(`-c:v libdav1d`) to show the parsed Dolby Vision metadata. The IVF muxer pulls in the `av1_metadata` filter by itself, so
-the FFmpeg configure line did not change for row 4.
+(`-c:v libdav1d`) to show the parsed Dolby Vision metadata. The IVF muxer pulls in the
+`av1_metadata` filter by itself, so the FFmpeg configure line did not change for row 4. Gate
+row 5 (rewrite) adds the `rawvideo` demuxer and the `select` and `setpts` filters, to make the
+scaled copy without the dropped frames from the decoded source.

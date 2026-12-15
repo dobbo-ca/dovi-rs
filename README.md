@@ -32,6 +32,7 @@ assert_eq!(bytes, payload);
 `av1::rpu_from_t35` and `av1::t35_from_rpu` do the same for the ITU-T T.35 payload of an AV1
 metadata OBU. `config::DoviConfig` reads and writes the 24-byte `dvcC`/`dvvC` record, and
 `config::level` gives the level for a coded size and frame rate.
+`rewrite::Rewriter` edits a stream of RPUs for a copy with dropped frames or a new size.
 
 ## Resource limits
 

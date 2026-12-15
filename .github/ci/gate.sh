@@ -16,6 +16,13 @@
 #        parsed metadata on every frame, equal to our parse field by field, and on one frame
 #        less with one CRC flipped; the oracle's T.35 payload is ours, and the oracle unwraps
 #        ours to the source RPUs.
+# Row 5: the rewrite. The base stream is decoded to 48 frames, a copy is made of 36 of them
+#        (every frame but those with n % 4 == 2) scaled to 128x72 and encoded with x265, and the
+#        p84 RPUs go through the rewrite (tests/gate.rs, rewrite_matches): 36 RPUs that are the
+#        source RPUs but for L5 and the scene cut flag. They are injected into the copy and
+#        ffprobe with the CRC checked shows them on all 36 frames. A report (l1_gap_report) prints
+#        how far an L1 computed from the luma of the copy is from that of the source; it is not a
+#        pass or fail check.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -192,5 +199,40 @@ grep -q 'ffprobe printed our parse of 48 RPUs' "$out/av1_probe.txt"
 DOVI_GATE_DIR="$out" DOVI_GATE_AV1=1 cargo test --locked --test gate av1_oracle_matches \
     -- --nocapture --exact | tee "$out/av1_oracle.txt"
 grep -q 'the oracle agrees on 48 T.35 payloads' "$out/av1_oracle.txt"
+
+echo "== row 5: rewrite"
+# The base stream decoded: 48 frames of 256 * 144 * 1.5 samples of 2 bytes.
+ffmpeg -v error -i "$out/base.hevc" -pix_fmt yuv420p10le -f rawvideo "$out/src.yuv"
+test "$(wc -c < "$out/src.yuv")" -eq 5308416
+# The copy: every frame but those with n % 4 == 2 (36 of 48), scaled to 128x72.
+ffmpeg -v error -f rawvideo -pix_fmt yuv420p10le -video_size "$size" -framerate 24 \
+    -i "$out/src.yuv" \
+    -vf "select='not(eq(mod(n,4),2))',scale=128:72,setpts=N/(24*TB)" \
+    -pix_fmt yuv420p10le -f rawvideo "$out/copy_in.yuv"
+# 128 * 72 * 1.5 samples of 2 bytes, 36 frames.
+test "$(wc -c < "$out/copy_in.yuv")" -eq 995328
+x265 --input "$out/copy_in.yuv" --input-res 128x72 --fps 24 --frames 36 \
+    --input-depth 10 --output-depth 10 --profile main10 \
+    --colorprim bt2020 --transfer arib-std-b67 --colormatrix bt2020nc --range limited \
+    --bframes 0 --keyint 24 --no-scenecut --aud --repeat-headers \
+    --output "$out/copy_base.hevc"
+test -s "$out/copy_base.hevc"
+
+DOVI_GATE_DIR="$out" DOVI_GATE_REWRITE=1 cargo test --locked --test gate rewrite_matches \
+    -- --nocapture --exact | tee "$out/rewrite.txt"
+# The name filter matches nothing if the test is renamed: require that it ran and compared.
+grep -q 'rewrite kept 36 of 48 RPUs' "$out/rewrite.txt"
+test -s "$out/p84.rewritten.bin"
+
+"$inject" "$out/copy_base.hevc" "$out/p84.rewritten.bin" "$out/copy.hevc"
+probe "$out/copy.hevc" > "$out/copy.probe.txt"
+expect "$out/copy.probe.txt" 36 36 36
+
+# The copy decoded, for the L1 report.
+ffmpeg -v error -i "$out/copy.hevc" -pix_fmt yuv420p10le -f rawvideo "$out/copy.yuv"
+test "$(wc -c < "$out/copy.yuv")" -eq 995328
+DOVI_GATE_DIR="$out" DOVI_GATE_REWRITE=1 cargo test --locked --test gate l1_gap_report \
+    -- --nocapture --exact | tee "$out/l1_gap.txt"
+grep '^L1 gap report: ' "$out/l1_gap.txt"
 
 echo "gate passed"

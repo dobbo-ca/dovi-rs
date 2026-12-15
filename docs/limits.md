@@ -24,6 +24,8 @@
 - A failed allocation that the limits allowed is also `LimitExceeded`.
 - `BitWriter` has its own byte cap; growing past it is `LimitExceeded`.
 - `max_threads` is a ceiling for later versions. The crate never spawns a thread.
+- `rewrite::Rewriter::push` allocates nothing: the `Rpu` is moved in and moved out. The limits
+  are given once, to `Rewriter::new`.
 
 ## Cancellation
 

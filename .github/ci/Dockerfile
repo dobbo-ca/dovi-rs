@@ -24,7 +24,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY tests/fuzz/Cargo.* tests/fuzz/
 RUN mkdir -p src tests/fuzz/fuzz_targets && touch src/lib.rs \
-    && for t in rpu hevc av1 config; do touch tests/fuzz/fuzz_targets/$t.rs; done \
+    && for t in rpu hevc av1 config rewrite; do touch tests/fuzz/fuzz_targets/$t.rs; done \
     && L=; [ -f tests/fuzz/Cargo.lock ] && L=--locked; cargo fetch $L --manifest-path tests/fuzz/Cargo.toml \
     && rm -rf src tests/fuzz/fuzz_targets
 
@@ -91,10 +91,10 @@ RUN set -eu; \
     cd ffmpeg-9.1; \
     ./configure --prefix=/opt/ffmpeg --disable-everything --disable-autodetect --disable-network \
       --disable-doc --disable-debug --enable-libdav1d --enable-libaom \
-      --enable-protocol=file,pipe --enable-demuxer=hevc,ivf --enable-muxer=null,rawvideo,ivf \
+      --enable-protocol=file,pipe --enable-demuxer=hevc,ivf,rawvideo --enable-muxer=null,rawvideo,ivf \
       --enable-parser=hevc,av1 --enable-decoder=hevc,libdav1d,wrapped_avframe,rawvideo \
       --enable-encoder=libaom_av1,rawvideo --enable-indev=lavfi \
-      --enable-filter=testsrc2,format,scale,null; \
+      --enable-filter=testsrc2,format,scale,null,select,setpts; \
     make -j"$(nproc)"; \
     make install; \
     cd /; rm -rf /tmp/ffmpeg-9.1 /tmp/ffmpeg-9.1.tar.xz
