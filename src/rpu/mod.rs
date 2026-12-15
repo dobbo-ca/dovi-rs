@@ -201,7 +201,7 @@ impl Rpu {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::rpu::dm::DmData;
     use crate::rpu::ext::*;
@@ -332,7 +332,7 @@ mod tests {
         }
     }
 
-    fn l1() -> ExtMetadataBlock {
+    pub(crate) fn l1() -> ExtMetadataBlock {
         ExtMetadataBlock::Level1(ExtMetadataBlockLevel1 {
             min_pq: 20,
             max_pq: 3000,
@@ -494,7 +494,11 @@ mod tests {
         })
     }
 
-    fn rpu(profile: u8, v29: Vec<ExtMetadataBlock>, v40: Option<Vec<ExtMetadataBlock>>) -> Rpu {
+    pub(crate) fn rpu(
+        profile: u8,
+        v29: Vec<ExtMetadataBlock>,
+        v40: Option<Vec<ExtMetadataBlock>>,
+    ) -> Rpu {
         Rpu {
             header: header(profile),
             rpu_data_mapping: Some(mapping(profile)),

@@ -3,7 +3,8 @@
 //! The crate has no dependencies, no unsafe code and no panic paths on hostile input. Every call
 //! that parses or writes takes a [`Limits`] and a cancel flag (`&AtomicBool`, set from another
 //! thread). See [`rpu`] for the RPU parser and writer, [`hevc`] for the HEVC NAL unit, [`av1`]
-//! for the AV1 T.35 payload and [`config`] for the `dvcC`/`dvvC` record.
+//! for the AV1 T.35 payload, [`config`] for the `dvcC`/`dvvC` record and [`rewrite`] for the
+//! RPU changes a re-encoded copy needs.
 //!
 //! ```
 //! use dovi::Limits;
@@ -34,6 +35,7 @@ mod crc;
 mod error;
 pub mod hevc;
 mod limits;
+pub mod rewrite;
 pub mod rpu;
 
 pub use error::{Error, Reason};

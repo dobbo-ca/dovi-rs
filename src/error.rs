@@ -46,6 +46,14 @@ pub enum Reason {
     Emdf,
     /// An AV1 RPU payload is outside 6 to 512 bytes on write.
     Av1PayloadSize,
+    /// The RPU is not profile 8.
+    Profile,
+    /// The RPU reuses the previous RPU (`use_prev_vdr_rpu_flag`).
+    PrevRpu,
+    /// The RPU has more than one mapping partition.
+    Partitions,
+    /// A scene cut has to move to a frame that has no DM data.
+    SceneCut,
 }
 
 pub(crate) type Res<T> = Result<T, Error>;
@@ -77,6 +85,10 @@ impl fmt::Display for Reason {
             Self::T35Header => "the T.35 country or provider code is wrong",
             Self::Emdf => "the EMDF header, footer or padding is wrong",
             Self::Av1PayloadSize => "an AV1 RPU payload is outside 6 to 512 bytes",
+            Self::Profile => "the RPU is not profile 8",
+            Self::PrevRpu => "the RPU reuses the previous RPU",
+            Self::Partitions => "the RPU has more than one mapping partition",
+            Self::SceneCut => "a scene cut has to move to a frame without DM data",
         })
     }
 }

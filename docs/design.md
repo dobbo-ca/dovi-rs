@@ -140,15 +140,29 @@ Bytes in, bytes out; nothing reads a file.
   the lowest level whose pixel rate (width x height x rate_num / rate_den, rounded up) and width
   fit Dolby's levels table (Dolby has no height limit), with FFmpeg's `dv_levels` as a
   cross-check in a test. Known difference: level 12 high tier, Dolby 480 against FFmpeg 450.
-- `rewrite` (later): the RPUs keyed by source presentation order in, the RPUs of the copy's
-  frames in presentation order out. An RPU of profile 5 or 7 is refused. A dropped frame's RPU
-  goes; its `scene_refresh_flag` moves to the next kept frame (refused if that RPU has no DM
-  data). An RPU with `use_prev_vdr_rpu_flag` 1 is refused: it names decoder state by id, which a
-  re-encode does not keep. A mapping with more than one partition is refused. L5 is scaled
-  (round half up, clamped to 8191). L1, L3 and L4 are kept byte for byte in this version, and
-  the tests measure how far a recompute on the scaled picture would move L1; whether to
-  recompute L1 is an open question.
-  `affected_dm_metadata_id` and `current_dm_metadata_id` are copied.
+- `rewrite`: `Rewriter::new(scale, limits)`, then `push(rpu, kept, cancel)` for every source
+  RPU, in source presentation order; a dropped frame gives `None`, a kept frame its rewritten
+  RPU, which the caller writes (`Rpu::write`, then `hevc` or `av1`). The RPU is moved in and
+  out, so `push` allocates nothing. In an HEVC stream with B-frames the RPUs come in decode
+  order: the caller reorders them by picture order count first, or a scene cut moves to the
+  wrong frame. Every pushed RPU is checked, dropped or kept: profile 5 or 7 is
+  `Unsupported(Profile)`; `use_prev_vdr_rpu_flag` 1 is `Unsupported(PrevRpu)` (it names
+  decoder state by id, which a re-encode does not keep); a mapping with more than one partition
+  is `Unsupported(Partitions)`. A dropped frame's `scene_refresh_flag` moves to the next kept
+  frame, written as 1; two dropped cuts in a row give one flag; a cut on a dropped frame with no
+  kept frame after it is lost. If that next kept frame has no DM data, the flag has no frame to
+  go on: `Unsupported(SceneCut)`. L5 offsets are scaled by the width or height factor (round
+  half up, clamped to 8191); a frame without L5 gets none. L1, L3 and L4 are kept byte for
+  byte, scaled or not: there is no public definition of Dolby's L1 statistic (decision of
+  2026-12-15). `affected_dm_metadata_id` and `current_dm_metadata_id` are copied. Expected
+  caller behaviour: an `Unsupported` error from the rewrite means the copy is written without
+  Dolby Vision metadata, not that the copy fails.
+- The L1 number of the CI report (test 5), which is ours, not Dolby's: each 10-bit luma code of
+  a decoded frame goes through the source RPU's luma reshaping curve (absolute pivots are the
+  running sum of the coded pivots; the code over 1024, clamped to the first and last pivot; the
+  piece is the one with the largest pivot not over it; the polynomial with each coefficient over
+  2^`coefficient_log2_denom`; the result clamped to 0..1), times 4095. L1 min, avg and max are
+  the minimum, mean and maximum over the whole frame. Chroma is not used.
 
 Errors: one enum, `#[non_exhaustive]`: `Malformed(Reason)` (syntax, CRC, sizes),
 `Unsupported(Reason)` (an `rpu_type` other than 2, compressed DM, a profile the rewrite refuses,
@@ -178,9 +192,13 @@ where downloaded, and run in CI only; they are never dependencies.
    crate) uses the pinned `dolby_vision` crate to unwrap our T.35 payloads and compare the RPU
    bytes, and to compare our whole T.35 payload with its own for the same RPU. The ffprobe
    is the pinned FFmpeg build, made in this repository's CI.
-5. Rewrite (later): L5 equals the scaled values exactly; every other field, parsed, equals the
-   source's except L5, `scene_refresh_flag` and the CRC; raw blocks and tail bits byte for
-   byte; the written bytes equal `Rpu::write` of that value (for AV1 without the 0x19 byte and
-   the trailing zeros); the CRC is valid; and a report of how far a recompute would move L1.
+5. Rewrite: the p84 RPUs with every frame `i % 4 == 2` dropped (36 kept) and 256x144 scaled
+   to 128x72. L5 equals the scaled values exactly; `scene_refresh_flag` is 1 on frames 0, 12, 31
+   (moved from 30) and 40 only; every other field, parsed, equals the source's except L5,
+   `scene_refresh_flag` and the CRC; raw blocks and tail bits byte for byte; the written bytes
+   parse to the same value and the CRC is valid. The rewritten RPUs, injected into an x265
+   encode of the scaled kept frames, show on all 36 frames in ffprobe with
+   `-err_detect crccheck+explode`. A report, not a gate, gives per kept frame how far our L1
+   number (above) on the copy frame is from the same number on the source frame.
 
-Fuzz targets (weekly): `rpu`, then `hevc`, `av1` and `config`.
+Fuzz targets (weekly): `rpu`, then `hevc`, `av1`, `config` and `rewrite`.

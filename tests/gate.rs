@@ -18,11 +18,21 @@
 //!   (`p84.oracle.t35`), and the oracle unwraps them to the source RPUs (`p84.oracle.rpus`).
 //!   Both files are lists of byte strings, each after its length as 4 bytes, big endian. It runs
 //!   when `DOVI_GATE_AV1` is set.
+//! - `rewrite_matches`: the RPUs of `p84.bin` through the rewrite (frames with `i % 4 == 2`
+//!   dropped, 256x144 scaled to 128x72) are the source RPUs but for L5 and the scene cut flag,
+//!   and the kept ones are written to `p84.rewritten.bin`. It runs when `DOVI_GATE_REWRITE` is
+//!   set.
+//! - `l1_gap_report`: prints how far a recomputed L1 of the scaled copy (`copy.yuv`) would be
+//!   from that of the source (`src.yuv`). It is a report: it asserts nothing about the numbers.
+//!   It runs when `DOVI_GATE_REWRITE` is set.
 
 use dovi::Limits;
 use dovi::av1::rpu_from_t35;
+use dovi::hevc::nal_from_rpu;
+use dovi::rewrite::{Rewriter, Scale};
 use dovi::rpu::Rpu;
 use dovi::rpu::dm::VdrDmData;
+use dovi::rpu::ext::ExtMetadataBlock;
 use dovi::rpu::mapping::{DoviMappingMethod, DoviReshapingCurve, RpuDataMapping};
 use dovi::rpu::nlq::RpuDataNlq;
 use std::collections::{BTreeMap, HashMap};
@@ -34,7 +44,9 @@ mod common;
 /// A `.bin` file that is not an oracle output.
 fn is_input(path: &Path) -> bool {
     let name = path.to_string_lossy();
-    let output = name.ends_with(".oracle.bin") || name.ends_with(".extracted.bin");
+    let output = name.ends_with(".oracle.bin")
+        || name.ends_with(".extracted.bin")
+        || name.ends_with(".rewritten.bin");
     name.ends_with(".bin") && !output
 }
 
@@ -587,4 +599,234 @@ fn av1_probe_matches() {
     }
     let n = payloads.len();
     println!("ffprobe printed our parse of {n} RPUs ({keys} keys)");
+}
+
+/// The frames of the source stream and of `src.yuv`.
+const SRC_FRAMES: usize = 48;
+/// The size of the source pictures and of the copy.
+const SRC_SIZE: (usize, usize) = (256, 144);
+const COPY_SIZE: (usize, usize) = (128, 72);
+
+/// The directory of the gate files if row 5 is on: `DOVI_GATE_DIR` and `DOVI_GATE_REWRITE` are
+/// set.
+fn rewrite_dir() -> Option<PathBuf> {
+    let Some(dir) = std::env::var_os("DOVI_GATE_DIR") else {
+        println!("DOVI_GATE_DIR is not set: gate test skipped");
+        return None;
+    };
+    if std::env::var_os("DOVI_GATE_REWRITE").is_none() {
+        println!("DOVI_GATE_REWRITE is not set: gate test skipped");
+        return None;
+    }
+    Some(PathBuf::from(dir))
+}
+
+/// The source frames that the copy keeps: every frame but those with `i % 4 == 2`.
+fn kept_frames() -> Vec<usize> {
+    (0..SRC_FRAMES).filter(|i| i % 4 != 2).collect()
+}
+
+/// The parsed RPUs of `p84.bin`.
+fn parse_p84(dir: &Path) -> Vec<Rpu> {
+    let split = read_payloads(&dir.join("p84.bin"));
+    let payloads = split.unwrap_or_else(|e| panic!("p84.bin: {e}"));
+    assert_eq!(payloads.len(), SRC_FRAMES, "RPU count");
+    let limits = Limits::default();
+    let cancel = AtomicBool::new(false);
+    let mut rpus = Vec::new();
+    for (i, payload) in payloads.iter().enumerate() {
+        let parsed = Rpu::parse(payload, &limits, &cancel);
+        rpus.push(parsed.unwrap_or_else(|e| panic!("RPU {i}: {e:?}")));
+    }
+    rpus
+}
+
+/// The L5 block of the CM v2.9 part of an RPU.
+fn level5(rpu: &mut Rpu) -> Option<&mut dovi::rpu::ext::ExtMetadataBlockLevel5> {
+    let dm = rpu.vdr_dm_data.as_mut()?.cmv29_metadata.as_mut()?;
+    dm.ext_metadata_blocks.iter_mut().find_map(|b| match b {
+        ExtMetadataBlock::Level5(l5) => Some(l5),
+        _ => None,
+    })
+}
+
+/// Row 5: the p84 RPUs through the rewrite give 36 RPUs that are the source RPUs but for L5 and
+/// the scene cut flag, and the written bytes parse back to the same value. The RPUs go to
+/// `p84.rewritten.bin` as Annex B NAL units after a 4-byte start code, the form that
+/// `inject_hevc` reads.
+#[test]
+fn rewrite_matches() {
+    let Some(dir) = rewrite_dir() else {
+        return;
+    };
+    let sources = parse_p84(&dir);
+    let limits = Limits::default();
+    let cancel = AtomicBool::new(false);
+    let scale = Scale {
+        from: (SRC_SIZE.0 as u32, SRC_SIZE.1 as u32),
+        to: (COPY_SIZE.0 as u32, COPY_SIZE.1 as u32),
+    };
+    let mut rewriter = Rewriter::new(Some(scale), &limits).expect("rewriter");
+    let mut outs = Vec::new();
+    for (i, src) in sources.iter().enumerate() {
+        let kept = i % 4 != 2;
+        let pushed = rewriter.push(src.clone(), kept, &cancel);
+        let got = pushed.unwrap_or_else(|e| panic!("RPU {i}: {e:?}"));
+        assert_eq!(got.is_some(), kept, "RPU {i}: kept or dropped");
+        if let Some(rpu) = got {
+            outs.push((i, rpu));
+        }
+    }
+    assert_eq!(outs.len(), 36, "RPUs out");
+    let mut cuts = Vec::new();
+    let mut list = Vec::new();
+    for (i, out) in &outs {
+        let mut got = out.clone();
+        let flag = got.vdr_dm_data.as_ref().map(|d| d.scene_refresh_flag);
+        if flag == Some(1) {
+            cuts.push(*i);
+        }
+        let mut src = sources[*i].clone();
+        let src_l5 = level5(&mut src).unwrap_or_else(|| panic!("RPU {i}: no L5 in the source"));
+        let src_l5 = src_l5.clone();
+        let l5 = level5(&mut got).unwrap_or_else(|| panic!("RPU {i}: no L5 out"));
+        let edges = (
+            l5.active_area_left_offset,
+            l5.active_area_right_offset,
+            l5.active_area_top_offset,
+            l5.active_area_bottom_offset,
+        );
+        assert_eq!(edges, (0, 0, 20, 20), "RPU {i}: L5");
+        *l5 = src_l5;
+        let src_flag = src.vdr_dm_data.as_ref().map(|d| d.scene_refresh_flag);
+        let dm = got.vdr_dm_data.as_mut().expect("DM data");
+        dm.scene_refresh_flag = src_flag.expect("source DM data");
+        // The CRC is not part of the comparison: `write` computes a fresh one.
+        got.rpu_data_crc32 = src.rpu_data_crc32;
+        assert!(
+            got == src,
+            "RPU {i}: a field other than L5 or the flag differs"
+        );
+
+        let written = out.write(&limits, &cancel);
+        let bytes = written.unwrap_or_else(|e| panic!("RPU {i}: write: {e:?}"));
+        let parsed = Rpu::parse(&bytes, &limits, &cancel);
+        let parsed = parsed.unwrap_or_else(|e| panic!("RPU {i}: parse: {e:?}"));
+        let mut want = out.clone();
+        want.rpu_data_crc32 = parsed.rpu_data_crc32;
+        assert!(
+            parsed == want,
+            "RPU {i}: the written bytes parse to another value"
+        );
+        let nal = nal_from_rpu(&bytes, &limits, &cancel);
+        list.extend_from_slice(&[0, 0, 0, 1]);
+        list.extend(nal.unwrap_or_else(|e| panic!("RPU {i}: NAL: {e:?}")));
+    }
+    assert_eq!(cuts, [0, 12, 31, 40], "source frames with a scene cut");
+    let path = dir.join("p84.rewritten.bin");
+    std::fs::write(&path, &list).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    println!("rewrite kept {} of {} RPUs", outs.len(), sources.len());
+}
+
+/// The L1 value (12-bit PQ code, as a float) of each 10-bit luma code, through the luma curve of
+/// the RPU. The pivots of a curve are coded as differences: the sum of the first `k + 1` is the
+/// pivot `k`, as FFmpeg reads them.
+fn luma_lut(rpu: &Rpu) -> Vec<f64> {
+    let h = &rpu.header;
+    assert_eq!(h.coefficient_data_type, 0, "float coefficients");
+    let mapping = rpu.rpu_data_mapping.as_ref().expect("mapping");
+    let curve = &mapping.curves[0];
+    assert_eq!(
+        curve.mapping_idc,
+        DoviMappingMethod::Polynomial,
+        "luma is not polynomial"
+    );
+    let poly = curve.polynomial.as_ref().expect("polynomial");
+    let mut pivots = Vec::new();
+    let mut sum = 0u32;
+    for p in &curve.pivots {
+        sum += u32::from(*p);
+        pivots.push(sum);
+    }
+    let pieces = pivots.len() - 1;
+    let denom = h.coefficient_log2_denom;
+    let unit = 2f64.powi(i32::try_from(denom).expect("denominator"));
+    let codes = 1u32 << (h.bl_bit_depth_minus8 + 8);
+    let (first, last) = (pivots[0], pivots[pieces]);
+    let mut lut = Vec::new();
+    for code in 0..codes {
+        let code = code.clamp(first, last);
+        let piece = pivots[..pieces]
+            .iter()
+            .rposition(|p| *p <= code)
+            .expect("piece");
+        let x = f64::from(code) / f64::from(codes);
+        let (mut y, mut power) = (0.0, 1.0);
+        for (int, frac) in poly.poly_coef_int[piece].iter().zip(&poly.poly_coef[piece]) {
+            y += coef(*int, *frac, denom).expect("coefficient") as f64 / unit * power;
+            power *= x;
+        }
+        lut.push(4095.0 * y.clamp(0.0, 1.0));
+    }
+    lut
+}
+
+/// The luma samples of frame `n` of a yuv420p10le file with pictures of `size`.
+fn luma_of(yuv: &[u8], n: usize, size: (usize, usize)) -> &[u8] {
+    let luma = size.0 * size.1 * 2;
+    let start = n * luma * 3 / 2;
+    yuv.get(start..start + luma).expect("frame in file")
+}
+
+/// The minimum, mean and maximum of the L1 values of the luma samples; `None` for no samples.
+fn l1_of(luma: &[u8], lut: &[f64]) -> Option<[f64; 3]> {
+    let (mut min, mut max, mut sum, mut n) = (f64::MAX, 0.0f64, 0.0, 0u32);
+    for s in luma.as_chunks::<2>().0 {
+        let code = usize::from(u16::from_le_bytes(*s));
+        let l = lut[code.min(lut.len() - 1)];
+        min = min.min(l);
+        max = max.max(l);
+        sum += l;
+        n += 1;
+    }
+    (n > 0).then(|| [min, sum / f64::from(n), max])
+}
+
+/// Row 5, report only: how far an L1 computed from the luma of the scaled copy would be from
+/// one computed from the luma of the source frame. Both go through the luma curve of the source
+/// RPU. Nothing is asserted about the numbers.
+#[test]
+fn l1_gap_report() {
+    let Some(dir) = rewrite_dir() else {
+        return;
+    };
+    let sources = parse_p84(&dir);
+    let src_yuv = read_gate_file(&dir, "src.yuv");
+    let copy_yuv = read_gate_file(&dir, "copy.yuv");
+    let kept = kept_frames();
+    let src_bytes = SRC_FRAMES * SRC_SIZE.0 * SRC_SIZE.1 * 3;
+    assert_eq!(src_yuv.len(), src_bytes, "src.yuv size");
+    let copy_bytes = kept.len() * COPY_SIZE.0 * COPY_SIZE.1 * 3;
+    assert_eq!(copy_yuv.len(), copy_bytes, "copy.yuv size");
+    let mut worst = [0.0f64; 3];
+    for (j, k) in kept.iter().enumerate() {
+        let lut = luma_lut(&sources[*k]);
+        let a = l1_of(luma_of(&src_yuv, *k, SRC_SIZE), &lut).expect("source frame has luma");
+        let b = l1_of(luma_of(&copy_yuv, j, COPY_SIZE), &lut).expect("copy frame has luma");
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        println!(
+            "frame {k} min {:.1} avg {:.1} max {:.1} delta min {:+.1} avg {:+.1} max {:+.1}",
+            a[0], a[1], a[2], d[0], d[1], d[2]
+        );
+        for (w, v) in worst.iter_mut().zip(d) {
+            *w = w.max(v.abs());
+        }
+    }
+    println!(
+        "L1 gap report: max |delta| min {:.1} avg {:.1} max {:.1} (12-bit PQ codes, {} frames)",
+        worst[0],
+        worst[1],
+        worst[2],
+        kept.len()
+    );
 }
