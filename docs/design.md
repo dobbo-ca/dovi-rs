@@ -57,9 +57,9 @@ Dolby profiles and levels pages, mp4ra, the Apple HLS authoring specification.
    validation failed" and export nothing. FFmpeg ignores RPU parse errors; with `-err_detect
    crccheck` a CRC mismatch is only logged, and only `crccheck+explode` drops the RPU (IMPL).
 6. **FFmpeg version and decoder.** The AV1 T.35 Dolby Vision parse is in recent FFmpeg only
-   (`libdav1d.c`, `itut35.c`); Debian 12's FFmpeg 5.1.3 predates it, so CI builds a second,
-   pinned FFmpeg for the AV1 tests. FFmpeg's native AV1 decoder needs hardware acceleration,
-   so on CI runners only libdav1d produces the metadata (IMPL).
+   (`libdav1d.c`, `itut35.c`); Debian 12's FFmpeg 5.1.3 predates it, so CI builds one pinned
+   recent FFmpeg (with libdav1d and libaom) for all FFmpeg tests. FFmpeg's native AV1 decoder
+   needs hardware acceleration, so on CI runners only libdav1d produces the metadata (IMPL).
 7. **Placement.** HEVC: one NAL 62 per access unit, header `7C 01`, the last NAL unit of the
    access unit (IMPL). AV1: no Dolby rule was found; by analogy with the AV1 HDR10+
    specification (one T.35 OBU before the first frame header OBU of each shown frame, never in
@@ -130,15 +130,15 @@ where downloaded, and run in CI only; they are never dependencies.
    the pinned `dolby_vision` crate (below), which flattens that crate's own serialization so no
    field is left out.
 3. HEVC carriage: an x265 HLG stream with our NAL 62 at the end of each access unit;
-   `dovi_tool extract-rpu` on that Annex B stream gives our RPU bytes; ffprobe
-   with `-err_detect crccheck+explode` shows the RPU on every frame.
+   `dovi_tool extract-rpu` on that Annex B stream gives our RPU bytes; ffprobe of the pinned
+   FFmpeg build with `-err_detect crccheck+explode` shows the RPU on every frame.
 4. AV1 carriage: a libaom AV1 encode of the HLG fixture as IVF, with our T.35 OBU before each frame
    header OBU (a test-only helper). ffprobe with `-c:v libdav1d -err_detect crccheck+explode`
    shows "Dolby Vision Metadata" on every frame, equal to our parse field by field. A CI-only
    oracle program in `.github/ci/oracle/` (its own Cargo workspace, never a dependency of this
    crate) uses the pinned `dolby_vision` crate to unwrap our T.35 payloads and compare the RPU
-   bytes, and to compare our whole T.35 payload with its own for the same RPU. FFmpeg with
-   libdav1d and libaom is a separate pinned build in this repository's CI.
+   bytes, and to compare our whole T.35 payload with its own for the same RPU. The ffprobe
+   is the pinned FFmpeg build, made in this repository's CI.
 5. Rewrite (later): L5 equals the scaled values exactly; every other field, parsed, equals the
    source's except L5, `scene_refresh_flag` and the CRC; raw blocks and tail bits byte for
    byte; the written bytes equal `Rpu::write` of that value (for AV1 without the 0x19 byte and
