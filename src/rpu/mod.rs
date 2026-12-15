@@ -770,5 +770,11 @@ mod tests {
         assert_eq!(r.write(&limits, &cancel), Err(Error::FIELD_RANGE));
         r.vdr_dm_data = Some(dm(vec![l1()], Some(vec![l8(11), l254()])));
         assert_eq!(r.write(&limits, &cancel), Err(Error::EXT_LENGTH));
+        let mut r = sample_rpu();
+        r.remaining = Some(vec![]);
+        assert_eq!(r.write(&limits, &cancel), Err(Error::FIELD_RANGE));
+        let mut r = rpu(8, vec![l1()], None);
+        r.remaining = Some(vec![1, 2]);
+        assert_eq!(r.write(&limits, &cancel), Err(Error::FIELD_RANGE));
     }
 }
