@@ -1,7 +1,8 @@
 //! Test-only helper: splits an RPU list file into RPU payloads.
 //!
 //! The file is the output of `dovi_tool generate`: Annex B NAL units, each after a start code
-//! (`00 00 01`, with an optional zero byte before it), each with the 2-byte header `7C 01`.
+//! (`00 00 01`, with an optional zero byte before it). `generate` drops the 2-byte NAL header
+//! `7C 01`, so a unit starts with the escaped payload; a unit with the header is also taken.
 
 /// The NAL unit header of an RPU: type 62.
 const NAL_HEADER: [u8; 2] = [0x7C, 0x01];
@@ -41,7 +42,7 @@ pub fn payloads(data: &[u8]) -> Result<Vec<Vec<u8>>, String> {
 
 /// The NAL without its header and without emulation prevention bytes.
 fn unescape(nal: &[u8]) -> Result<Vec<u8>, String> {
-    let body = nal.strip_prefix(&NAL_HEADER).ok_or("not 7C 01")?;
+    let body = nal.strip_prefix(&NAL_HEADER).unwrap_or(nal);
     let mut out = Vec::with_capacity(body.len());
     let mut zeros = 0;
     for b in body {
