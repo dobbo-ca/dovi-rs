@@ -106,8 +106,9 @@ Bytes in, bytes out; nothing reads a file.
   goes; its `scene_refresh_flag` moves to the next kept frame (refused if that RPU has no DM
   data). An RPU with `use_prev_vdr_rpu_flag` 1 is refused: it names decoder state by id, which a
   re-encode does not keep. A mapping with more than one partition is refused. L5 is scaled
-  (round half up, clamped to 8191). L1, L3 and L4 are kept byte for byte in this version, and the tests measure how far
-  a recompute on the scaled picture would move L1; whether to recompute L1 is an open question.
+  (round half up, clamped to 8191). L1, L3 and L4 are kept byte for byte in this version, and
+  the tests measure how far a recompute on the scaled picture would move L1; whether to
+  recompute L1 is an open question.
   `affected_dm_metadata_id` and `current_dm_metadata_id` are copied.
 
 Errors: one enum, `#[non_exhaustive]`: `Malformed(Reason)` (syntax, CRC, sizes),
