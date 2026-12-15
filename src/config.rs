@@ -112,8 +112,8 @@ impl DoviConfig {
     /// zero.
     pub fn validate(&self) -> Result<(), Error> {
         let major = if self.dv_profile == 20 { 3 } else { 1 };
-        let compression_ok = self.dv_md_compression != 2
-            && (self.dv_profile > 7 || self.dv_md_compression == 0);
+        let compression_ok =
+            self.dv_md_compression != 2 && (self.dv_profile > 7 || self.dv_md_compression == 0);
         let ok = self.dv_version_major == major
             && self.dv_version_minor == 0
             && compression_ok

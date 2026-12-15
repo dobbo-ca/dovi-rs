@@ -156,8 +156,8 @@ cargo build --locked --example inject_av1
 inject_av1=target/debug/examples/inject_av1
 # --dump-t35 also writes our T.35 bytes of every RPU, for the oracle.
 "$inject_av1" --dump-t35 "$out/p84.t35" "$out/base.ivf" "$out/p84.bin" "$out/p84.av1.ivf"
-# The same stream with one bit of the CRC of RPU 10 flipped.
-"$inject_av1" --corrupt-crc 10 "$out/base.ivf" "$out/p84.bin" "$out/p84.corrupt.av1.ivf"
+# The same stream with one bit of the CRC of the last RPU (47) flipped.
+"$inject_av1" --corrupt-crc 47 "$out/base.ivf" "$out/p84.bin" "$out/p84.corrupt.av1.ivf"
 
 # ffprobe with libdav1d and the CRC checked. FFmpeg exports only the parsed metadata for AV1,
 # not the raw RPU data, so the expected count of "Dolby Vision RPU Data" is 0.
@@ -168,13 +168,18 @@ probe_av1() {
 probe_av1 "$out/p84.av1.ivf" > "$out/p84.av1.probe.txt"
 expect "$out/p84.av1.probe.txt" 48 0 48
 
-# Negative check: RPU 10 is dropped, the frame still decodes.
-probe_av1 "$out/p84.corrupt.av1.ivf" > "$out/p84.corrupt.av1.probe.txt"
+# Negative check: the last RPU (47) is dropped for its CRC, the frame still decodes. The flipped
+# RPU is the last one because FFmpeg 9.1 forgets that the stream is AV1 after a failed RPU
+# (ff_dovi_ctx_unref clears the profile 10 default), so it then drops every later AV1 RPU too.
+probe_av1 "$out/p84.corrupt.av1.ivf" > "$out/p84.corrupt.av1.probe.txt" \
+    2> "$out/p84.corrupt.av1.err.txt"
+cat "$out/p84.corrupt.av1.err.txt" >&2
 expect "$out/p84.corrupt.av1.probe.txt" 48 0 47
-if grep -q '^frames\.frame\.10\..*Dolby Vision' "$out/p84.corrupt.av1.probe.txt"; then
-    echo "ffprobe: frame 10 kept the RPU with the bad CRC" >&2
+if grep -q '^frames\.frame\.47\..*Dolby Vision' "$out/p84.corrupt.av1.probe.txt"; then
+    echo "ffprobe: frame 47 kept the RPU with the bad CRC" >&2
     exit 1
 fi
+grep -q 'RPU CRC mismatch' "$out/p84.corrupt.av1.err.txt"
 
 # The metadata that ffprobe prints is our parse of the RPUs, field by field.
 DOVI_GATE_DIR="$out" DOVI_GATE_AV1=1 cargo test --locked --test gate av1_probe_matches \

@@ -72,6 +72,9 @@ Dolby profiles and levels pages, mp4ra, the Apple HLS authoring specification.
    (`libdav1d.c`, `itut35.c`); Debian 12's FFmpeg 5.1.3 predates it, so CI builds one pinned
    recent FFmpeg (with libdav1d and libaom) for all FFmpeg tests. FFmpeg's native AV1 decoder
    needs hardware acceleration, so on CI runners only libdav1d produces the metadata (IMPL).
+   For AV1 it exports only the parsed metadata, not the raw RPU data. After one AV1 RPU fails
+   to parse, FFmpeg 9.1 also drops every later one: `ff_dovi_ctx_unref` clears the profile 10
+   default that turns on the EMDF unwrap. The AV1 CRC check in CI thus flips the last RPU.
 7. **Placement.** HEVC: one NAL 62 per access unit, header `7C 01`, the last NAL unit of the
    access unit (IMPL). AV1: no Dolby rule was found; by analogy with the AV1 HDR10+
    specification (one T.35 OBU before the first frame header OBU of each shown frame, never in
