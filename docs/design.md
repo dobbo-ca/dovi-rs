@@ -59,8 +59,8 @@ Dolby profiles and levels pages, mp4ra, the Apple HLS authoring specification.
    and only `crccheck+explode` drops the RPU (IMPL).
 6. **FFmpeg version and decoder.** The AV1 T.35 Dolby Vision parse is in recent FFmpeg only
    (`libdav1d.c`, `itut35.c`); Debian 12's FFmpeg 5.1.3 predates it, so CI builds a second,
-   pinned FFmpeg for the AV1 tests. FFmpeg's native AV1 decoder needs hardware acceleration, so on CI
-   runners only libdav1d produces the metadata (IMPL).
+   pinned FFmpeg for the AV1 tests. FFmpeg's native AV1 decoder needs hardware acceleration,
+   so on CI runners only libdav1d produces the metadata (IMPL).
 7. **Placement.** HEVC: one NAL 62 per access unit, header `7C 01`, the last NAL unit of the
    access unit (IMPL). AV1: no Dolby rule was found; by analogy with the AV1 HDR10+
    specification (one T.35 OBU before the first frame header OBU of each shown frame, never in
@@ -121,8 +121,9 @@ No openly licensed profile 8.4 sample was found, so CI makes the fixtures: dovi_
 with its 8.4 preset (an 8-piece luma polynomial and order-3 MMR chroma) with L1, L2, L5, L6,
 L8, L9, L11 and L254 blocks and scene cuts at known frames; x265 HLG Main 10 encodes;
 `inject-rpu`. 8.1 and profile 5 RPUs also come from `generate`. `generate` cannot make profile
-7, so profile 7 is a byte-built RPU (with NLQ fields) and a byte-built `dvcC` in the unit tests. dovi_tool and FFmpeg are pinned
-and checked by SHA-256; they run in CI only and are never dependencies.
+7, so profile 7 is a byte-built RPU (with NLQ fields) and a byte-built `dvcC` in the unit
+tests. dovi_tool and FFmpeg are pinned and checked by SHA-256; they run in CI only and are
+never dependencies.
 
 1. Parse then write gives the same bytes for every fixture RPU (8.4, 8.1, 5).
 2. Our field dump (`examples/dump.rs`) equals, line for line, the dump of a CI-only oracle on
