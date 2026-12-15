@@ -28,7 +28,8 @@ Dolby profiles and levels pages, mp4ra, the Apple HLS authoring specification.
    fields; TS 103 572 gives the extension-block framing and the L1-L5 payloads (SPEC). The 0x19
    prefix, `rpu_data_header`, the mapping and DM-data syntax, L6 and L8-L255, the CRC range, the
    0x80 terminator and the AV1 EMDF constants exist only in implementations (IMPL). dovi-rs
-   ports this syntax from the `dolby_vision` crate; `NOTICE` names each ported file.
+   ports this syntax from the `dolby_vision` crate; `NOTICE` names each Rust file that carries
+   ported code.
 2. **Byte-exact round trips** (IMPL): the parsed extension-block order is kept (never
    re-sorted), and so are the variable lengths of L8, L9 and L10, the per-block zero padding, the
    unparsed tail bits, the alignment zeros and the trailing zero bytes after 0x80. The CRC is
@@ -51,17 +52,20 @@ Dolby profiles and levels pages, mp4ra, the Apple HLS authoring specification.
 5. **Tools.** dovi_tool's command line reads HEVC Annex B and Matroska only, not AV1 or MP4; its
    `dolby_vision` library reads and writes the AV1 form. FFmpeg exports for HEVC the raw RPU
    ("Dolby Vision RPU Data", escaped) and the parsed one ("Dolby Vision Metadata"); for AV1 only
-   the parsed one, and only when the decoder's profile is 10 (the default without a `dvvC`).
+   the parsed one, and only when the decoder's profile is 10 (the default without a `dvvC`): a
+   profile 8 `dvvC` on an AV1 track makes FFmpeg read the payload as an HEVC RPU, log "RPU
+   validation failed" and export nothing.
    FFmpeg ignores RPU parse errors; with `-err_detect crccheck` a CRC mismatch is only logged,
    and only `crccheck+explode` drops the RPU (IMPL).
 6. **FFmpeg version and decoder.** The AV1 T.35 Dolby Vision parse is in recent FFmpeg only
-   (`libdav1d.c`, `itut35.c`). FFmpeg's native AV1 decoder needs hardware acceleration, so on CI
+   (`libdav1d.c`, `itut35.c`); Debian 12's FFmpeg 5.1.3 predates it, so CI builds a second,
+   pinned FFmpeg for the AV1 tests. FFmpeg's native AV1 decoder needs hardware acceleration, so on CI
    runners only libdav1d produces the metadata (IMPL).
 7. **Placement.** HEVC: one NAL 62 per access unit, header `7C 01`, the last NAL unit of the
    access unit (IMPL). AV1: no Dolby rule was found; by analogy with the AV1 HDR10+
    specification (one T.35 OBU before the first frame header OBU of each shown frame, never in
    `av1C`), the same rule is used (INFERRED). FFmpeg's EMDF reader takes payload sizes 6 to 512
-   bytes only, so a larger AV1 payload is refused.
+   bytes only, so an AV1 payload outside that range is refused.
 8. **AV1 payload.** The T.35 payload is the RPU without 0x19 and without the trailing zero bytes
    after 0x80, with the CRC and 0x80 kept (IMPL); readers add 0x19 back. The EMDF bit padding
    is with 1-bits (IMPL).
@@ -84,8 +88,9 @@ Bytes in, bytes out; nothing reads a file.
   with 0x19 and has no emulation prevention; `Rpu::write(&self, &Limits, &cancel) ->
   Result<Vec<u8>, Error>`. `Rpu` holds the header, the mapping, the DM data, the extension
   blocks in source order (known levels typed, other levels kept as raw bytes), the tail bits and
-  the trailing zeros, and gives `profile()` (finding 3). The parser takes profiles 5, 7 and 8.
-  An unmodified `Rpu` writes the same bytes, CRC included.
+  the trailing zeros, and gives `profile()` (finding 3). The parser takes profiles 5, 7 and 8;
+  refusing 5 and 7 is the rewrite's job, and 8.1 is told from 8.4 only by the compatibility id
+  of the configuration record. An unmodified `Rpu` writes the same bytes, CRC included.
 - `hevc`: `rpu_from_nal(nal, ..)` (header `7C 01` checked, emulation prevention removed) and
   `nal_from_rpu(payload, ..)` (emulation prevention added).
 - `av1`: `rpu_from_t35(payload, ..)` (the payload after the metadata type: country code 0xB5,
@@ -97,7 +102,8 @@ Bytes in, bytes out; nothing reads a file.
   and `level(width, height, rate)` from Dolby's levels table, with FFmpeg's `dv_levels` as a
   cross-check in a test. Known difference: level 12 high tier, Dolby 480 against FFmpeg 450.
 - `rewrite` (later): the RPUs keyed by source presentation order in, the RPUs of the copy's
-  frames in presentation order out. A dropped frame's RPU goes; its `scene_refresh_flag` moves
+  frames in presentation order out. An RPU of profile 5 or 7 is refused. A dropped frame's RPU
+  goes; its `scene_refresh_flag` moves
   to the next kept frame (refused if that RPU has no DM data). An RPU with
   `use_prev_vdr_rpu_flag` 1 is refused: it names decoder state by id, which a re-encode does not
   keep. A mapping with more than one partition is refused. L5 is scaled (round half up, clamped
@@ -106,8 +112,8 @@ Bytes in, bytes out; nothing reads a file.
   `affected_dm_metadata_id` and `current_dm_metadata_id` are copied.
 
 Errors: one enum, `#[non_exhaustive]`: `Malformed(Reason)` (syntax, CRC, sizes),
-`Unsupported(Reason)` (an `rpu_type` other than 2, compressed DM, the rewrite refusals, the AV1
-size), `LimitExceeded`, `Cancelled`.
+`Unsupported(Reason)` (an `rpu_type` other than 2, compressed DM, a profile the rewrite refuses,
+the other rewrite refusals, the AV1 size), `LimitExceeded`, `Cancelled`.
 
 ## Tests (CI only)
 
@@ -115,23 +121,26 @@ No openly licensed profile 8.4 sample was found, so CI makes the fixtures: dovi_
 with its 8.4 preset (an 8-piece luma polynomial and order-3 MMR chroma) with L1, L2, L5, L6,
 L8, L9, L11 and L254 blocks and scene cuts at known frames; x265 HLG Main 10 encodes;
 `inject-rpu`. 8.1 and profile 5 RPUs also come from `generate`. `generate` cannot make profile
-7, so profile 7 is a byte-built RPU header in the unit tests. dovi_tool and FFmpeg are pinned
+7, so profile 7 is a byte-built RPU (with NLQ fields) and a byte-built `dvcC` in the unit tests. dovi_tool and FFmpeg are pinned
 and checked by SHA-256; they run in CI only and are never dependencies.
 
 1. Parse then write gives the same bytes for every fixture RPU (8.4, 8.1, 5).
-2. The parse equals `dovi_tool export` JSON, field by field.
+2. Our field dump (`examples/dump.rs`) equals, line for line, the dump of a CI-only oracle on
+   the pinned `dolby_vision` crate (below), which flattens that crate's own serialization so no
+   field is left out.
 3. HEVC carriage: an x265 HLG stream with our NAL 62 at the end of each access unit;
    `ffmpeg -bsf:v hevc_mp4toannexb` into `dovi_tool extract-rpu` gives our RPU bytes; ffprobe
    with `-err_detect crccheck+explode` shows the RPU on every frame.
-4. AV1 carriage: an AV1 encode of the HLG fixture as IVF, with our T.35 OBU before each frame
+4. AV1 carriage: a libaom AV1 encode of the HLG fixture as IVF, with our T.35 OBU before each frame
    header OBU (a test-only helper). ffprobe with `-c:v libdav1d -err_detect crccheck+explode`
    shows "Dolby Vision Metadata" on every frame, equal to our parse field by field. A CI-only
    oracle program in `.github/ci/oracle/` (its own Cargo workspace, never a dependency of this
    crate) uses the pinned `dolby_vision` crate to unwrap our T.35 payloads and compare the RPU
    bytes, and to compare our whole T.35 payload with its own for the same RPU. FFmpeg with
-   libdav1d is a separate pinned build in this repository's CI.
+   libdav1d and libaom is a separate pinned build in this repository's CI.
 5. Rewrite (later): L5 equals the scaled values exactly; every other field, parsed, equals the
    source's except L5, `scene_refresh_flag` and the CRC; raw blocks and tail bits byte for
-   byte; the written bytes equal `Rpu::write` of that value; the CRC is valid.
+   byte; the written bytes equal `Rpu::write` of that value (for AV1 without the 0x19 byte and
+   the trailing zeros); the CRC is valid; and a report of how far a recompute would move L1.
 
 Fuzz targets (weekly): `rpu`, then `hevc`, `av1` and `config`.
