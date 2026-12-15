@@ -104,7 +104,7 @@ impl DoviConfig {
         }
     }
 
-    /// `Ok` if the record follows the rules of the Dolby documents, else
+    /// `Ok` if the record follows the version, compression and reserved-bit rules below, else
     /// `Error::Unsupported(Reason::FieldRange)`.
     ///
     /// The version is 3.0 for profile 20 and 1.0 for the others; `dv_md_compression` is not 2
@@ -176,7 +176,7 @@ pub const LEVELS: [LevelLimits; 13] = [
 /// The lowest level whose width and pixel rate hold the stream.
 ///
 /// The pixel rate is `width * height * rate_num / rate_den`, rounded up. Dolby gives no height
-/// limit. A zero size or a `rate_den` of 0 is `Error::Malformed(Reason::FieldRange)`; a stream
+/// limit. A zero size or a zero rate is `Error::Malformed(Reason::FieldRange)`; a stream
 /// over level 13 is `Error::Unsupported(Reason::TooLarge)`. The bitrate is not looked at.
 pub fn level(
     _limits: &Limits,
@@ -185,7 +185,7 @@ pub fn level(
     rate_num: u32,
     rate_den: u32,
 ) -> Result<u8, Error> {
-    if width == 0 || height == 0 || rate_den == 0 {
+    if width == 0 || height == 0 || rate_num == 0 || rate_den == 0 {
         return Err(Error::FIELD_RANGE);
     }
     let pixels = u128::from(width) * u128::from(height);
@@ -433,6 +433,7 @@ mod tests {
     fn level_refusals() {
         let range = Err(Error::FIELD_RANGE);
         assert_eq!(lvl(1920, 1080, 24, 0), range);
+        assert_eq!(lvl(3840, 2160, 0, 1), range);
         assert_eq!(lvl(0, 1080, 24, 1), range);
         assert_eq!(lvl(1920, 0, 24, 1), range);
         let big = Err(Error::Unsupported(Reason::TooLarge));

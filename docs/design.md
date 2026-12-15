@@ -122,14 +122,15 @@ Bytes in, bytes out; nothing reads a file.
   provider code 0x003B, provider-oriented code 0x00000800, EMDF header 0x01BE6841, size, footer
   0x400 checked; 0x19 put back) and `t35_from_rpu(payload, ..)` (0x19 and the trailing zeros
   dropped, `variable_bits(8)` size, 1-bits to the byte boundary; a payload outside 6..512 bytes
-  is refused on write, and one over 64 KiB on read). The OBU header and size are the caller's,
-  and so are the OBU trailing bits: a single `0x80` byte after the EMDF padding, which dav1d
-  (`obu.c`) strips before it hands the T.35 bytes to FFmpeg. The reader is stricter than FFmpeg
-  and dovi_tool, which stop after the footer: it wants the 1-bit padding and nothing after it,
-  so the form is canonical and a write of a read payload gives the same bytes. An EMDF payload
-  size of 256 is written in two groups (`00000000 1 00000000 0`), as FFmpeg does; dovi_tool
-  3.4.0 refuses that size (its `variable_bits` writer tests `value > 256` and then cannot fit 256
-  in 8 bits), so the unit tests check it against FFmpeg's form, not against the oracle.
+  is refused on write, and one of 64 KiB or more on read, so that the RPU fits `Rpu::parse`).
+  The OBU header and size are the caller's, and so are the OBU trailing bits: a single `0x80`
+  byte after the EMDF padding, which dav1d (`obu.c`) strips before it hands the T.35 bytes to
+  FFmpeg. The reader is stricter than FFmpeg and dovi_tool, which stop after the footer: it
+  wants the 1-bit padding and nothing after it, so the form is canonical and a write of a read
+  payload gives the same bytes. An EMDF payload size of 256 is written in two groups
+  (`00000000 1 00000000 0`), as FFmpeg does; the oracle's writer (the `dolby_vision` crate
+  3.4.0) refuses that size (its `variable_bits` writer tests `value > 256` and then cannot fit
+  256 in 8 bits), so the unit tests check it against FFmpeg's form, not against the oracle.
 - `config`: `DoviConfig::parse` and `write` for the 24-byte record (finding 3), all fields kept
   for a byte-exact round trip, the 10 feature flags included; `box_type()` gives `dvcC` or
   `dvvC` by Dolby's rule (never `dvwC`; the parser reads all three); `validate()` checks the

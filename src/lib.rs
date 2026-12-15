@@ -1,9 +1,9 @@
 //! Dolby Vision RPUs: parse and write, byte for byte, with strict resource limits.
 //!
 //! The crate has no dependencies, no unsafe code and no panic paths on hostile input. Every call
-//! takes a [`Limits`] and a cancel flag (`&AtomicBool`, set from another thread). See [`rpu`]
-//! for the RPU parser and writer, [`hevc`] for the HEVC NAL unit, [`av1`] for the AV1 T.35 payload
-//! and [`config`] for the `dvcC`/`dvvC` record.
+//! that parses or writes takes a [`Limits`] and a cancel flag (`&AtomicBool`, set from another
+//! thread). See [`rpu`] for the RPU parser and writer, [`hevc`] for the HEVC NAL unit, [`av1`]
+//! for the AV1 T.35 payload and [`config`] for the `dvcC`/`dvvC` record.
 //!
 //! ```
 //! use dovi::Limits;

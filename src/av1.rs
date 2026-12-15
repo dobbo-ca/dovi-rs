@@ -61,8 +61,9 @@ const CANCEL_STEP: usize = 4096;
 /// bits). A wrong country, provider or provider-oriented code is
 /// `Error::Malformed(Reason::T35Header)`. A wrong EMDF header or footer, a size of 0 and wrong
 /// padding (it must be 1-bits up to the byte boundary, with nothing after) are
-/// `Error::Malformed(Reason::Emdf)`. A payload of 1 byte to 64 KiB is read (FFmpeg reads 6 to
-/// 512 bytes only); a larger size is [`Error::LimitExceeded`].
+/// `Error::Malformed(Reason::Emdf)`. A payload of 1 byte to 64 KiB - 1 is read, so that the
+/// RPU with its `0x19` fits [`crate::rpu::Rpu::parse`] (FFmpeg reads 6 to 512 bytes only); a
+/// larger size is [`Error::LimitExceeded`].
 pub fn rpu_from_t35(t35: &[u8], limits: &Limits, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
     check_cancel(cancel)?;
     if t35.len() > MAX_RPU_BYTES + T35_SLACK {
@@ -82,7 +83,7 @@ pub fn rpu_from_t35(t35: &[u8], limits: &Limits, cancel: &AtomicBool) -> Result<
         other => other?,
     };
     let size = usize::try_from(size).map_err(|_| Error::LimitExceeded)?;
-    if size > MAX_RPU_BYTES {
+    if size >= MAX_RPU_BYTES {
         return Err(Error::LimitExceeded);
     }
     if size == 0 {
@@ -320,10 +321,10 @@ mod tests {
         let body = &rpu(600)[1..];
         let want = [&[0x19][..], body].concat();
         assert_eq!(to_rpu(&ffmpeg_t35(body)).unwrap(), want);
-        let big = vec![0x55; MAX_RPU_BYTES];
+        let big = vec![0x55; MAX_RPU_BYTES - 1];
         let got = to_rpu(&ffmpeg_t35(&big)).unwrap();
-        assert_eq!(got.len(), MAX_RPU_BYTES + 1);
-        let over = ffmpeg_t35(&vec![0x55; MAX_RPU_BYTES + 1]);
+        assert_eq!(got.len(), MAX_RPU_BYTES);
+        let over = ffmpeg_t35(&vec![0x55; MAX_RPU_BYTES]);
         assert_eq!(to_rpu(&over), Err(Error::LimitExceeded));
         let long = vec![0xB5; MAX_RPU_BYTES + 17];
         assert_eq!(to_rpu(&long), Err(Error::LimitExceeded));
