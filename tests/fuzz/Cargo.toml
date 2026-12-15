@@ -1,0 +1,23 @@
+[package]
+name = "dovi-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+dovi = { path = "../.." }
+
+# Not part of the root package: only this crate may depend on libfuzzer-sys.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "rpu"
+path = "fuzz_targets/rpu.rs"
+test = false
+doc = false
+bench = false

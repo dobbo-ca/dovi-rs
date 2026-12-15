@@ -1,0 +1,25 @@
+# Limits
+
+`Limits` is a plain struct with public fields. Every public function that parses or writes takes
+`&Limits` and a `&AtomicBool` cancel flag.
+
+| Field | Default | Unit | Error when exceeded |
+|---|---|---|---|
+| `max_alloc` | 1 MiB | bytes | `LimitExceeded` |
+| `max_threads` | `available_parallelism()` | threads | none (never used) |
+
+## What is checked, and when
+
+- A payload over 64 KiB is `LimitExceeded` before any parsing, whatever `max_alloc` is.
+- `max_alloc` is the peak working memory of one call. The vectors that the parsed `Rpu` owns
+  (mapping curves, NLQ tables, extension blocks and their raw bytes) and the output `Vec` of
+  `Rpu::write` count. Each is charged before it is allocated, with `try_reserve_exact`, and the
+  size is computed with `checked_mul`. The caller's input slice is not charged.
+- A failed allocation that the limits allowed is also `LimitExceeded`.
+- `BitWriter` has its own byte cap; growing past it is `LimitExceeded`.
+- `max_threads` is a ceiling for later versions. The crate never spawns a thread.
+
+## Cancellation
+
+The flag is read with a relaxed load at the start of each call and in the loops over mapping
+pieces and extension blocks. A set flag gives `Error::Cancelled`.
