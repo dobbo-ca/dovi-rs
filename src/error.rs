@@ -40,6 +40,12 @@ pub enum Reason {
     TooLarge,
     /// The NAL unit header is not `7C 01`.
     NalHeader,
+    /// The T.35 country code, provider code or provider-oriented code is wrong.
+    T35Header,
+    /// The EMDF header, footer or padding is wrong.
+    Emdf,
+    /// An AV1 RPU payload is outside 6 to 512 bytes on write.
+    Av1PayloadSize,
 }
 
 pub(crate) type Res<T> = Result<T, Error>;
@@ -68,6 +74,9 @@ impl fmt::Display for Reason {
             Self::CompressedDm => "the DM data is compressed",
             Self::TooLarge => "a count or size field is too large",
             Self::NalHeader => "the NAL unit header is not 7C 01",
+            Self::T35Header => "the T.35 country or provider code is wrong",
+            Self::Emdf => "the EMDF header, footer or padding is wrong",
+            Self::Av1PayloadSize => "an AV1 RPU payload is outside 6 to 512 bytes",
         })
     }
 }

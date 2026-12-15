@@ -42,9 +42,21 @@ Dolby profiles and levels pages, mp4ra, the Apple HLS authoring specification.
    record (IMPL). The profile is read from the header: `vdr_rpu_profile` 0 is profile 5; 1 with
    `disable_residual_flag` 1 is profile 8; 1 with a residual (NLQ) is profile 7. The AV1 RPU is
    the same RPU without the 0x19 byte (IMPL). The Dolby profiles page (SPEC) lists `dav1.10` with
-   compatibility ids 0, 1 or 4, carried "in ITU-T T.35 metadata OBU with an EMDF wrapper". The
-   Dolby ISO-BMFF and AV1 carriage documents were not available; they are fetched again before
-   the AV1 work and the result is recorded here.
+   compatibility ids 0, 1 or 4, carried "in ITU-T T.35 metadata OBU with an EMDF wrapper".
+   Fetched again before the AV1 work: Dolby's "Dolby Vision Streams Within the ISO Base Media
+   File Format" v2.7.1 (web help, 11 March 2026) and "Dolby Vision Profiles and Levels" v1.5
+   (12 December 2024) are public (SPEC); no public Dolby AV1 carriage document was found (its
+   low-level detail is in a licensee-only decoder specification). From the ISO-BMFF document
+   (SPEC): the configuration record is `dv_version_major(8)`, `dv_version_minor(8)`,
+   `dv_profile(7)`, `dv_level(6)`, `rpu_present_flag`, `el_present_flag`, `bl_present_flag`,
+   `dv_bl_signal_compatibility_id(4)`, `dv_md_compression(2)`, `dv_feature_flags[10]` (flag 0:
+   "authored for a Dolby Vision 2 experience"; 1 to 9 reserved), `reserved(16)` and
+   `4 x reserved(32)`: 24 bytes. FFmpeg writes the 10 flags as reserved zeros. `dvcC` is for
+   profiles up to 7 and profile 20, `dvvC` for profiles 8 to 10; `dvwC` is "reserved for future
+   use" (FFmpeg writes `dvwC` for every profile over 10, so also for 20). `dv_version_major` is 3
+   for profile 20 and 1 otherwise, `dv_version_minor` 0; `dv_md_compression` 2 is reserved and it
+   is 0 for profiles up to 7. In an `av01` or `dav1` sample entry the record is next to `av1C`,
+   and the T.35 OBU is never in `av1C`'s `configOBUs`.
 4. **Fields that depend on size or rate.** L5 (4 x u(13), at most 8191) is the only field that
    holds a picture position (IMPL). No field holds the frame rate. The mapping has
    `num_x_partitions_minus1` and `num_y_partitions_minus1`; profile 8 RPUs are expected to use
@@ -60,14 +72,22 @@ Dolby profiles and levels pages, mp4ra, the Apple HLS authoring specification.
    (`libdav1d.c`, `itut35.c`); Debian 12's FFmpeg 5.1.3 predates it, so CI builds one pinned
    recent FFmpeg (with libdav1d and libaom) for all FFmpeg tests. FFmpeg's native AV1 decoder
    needs hardware acceleration, so on CI runners only libdav1d produces the metadata (IMPL).
+   For AV1 it exports only the parsed metadata, not the raw RPU data. After one AV1 RPU fails
+   to parse, FFmpeg 9.1 also drops every later one: `ff_dovi_ctx_unref` clears the profile 10
+   default that turns on the EMDF unwrap. The AV1 CRC check in CI thus flips the last RPU.
 7. **Placement.** HEVC: one NAL 62 per access unit, header `7C 01`, the last NAL unit of the
    access unit (IMPL). AV1: no Dolby rule was found; by analogy with the AV1 HDR10+
    specification (one T.35 OBU before the first frame header OBU of each shown frame, never in
-   `av1C`), the same rule is used (INFERRED). FFmpeg's EMDF reader takes payload sizes 6 to 512
-   bytes only, so an AV1 payload outside that range is refused.
-8. **AV1 payload.** The T.35 payload is the RPU without 0x19 and without the trailing zero bytes
-   after 0x80, with the CRC and 0x80 kept (IMPL); readers add 0x19 back. The EMDF bit padding
-   is with 1-bits (IMPL).
+   `av1C`), the same rule is used (INFERRED). FFmpeg's libaom wrapper attaches the RPU to any
+   frame (`AOM_MIF_ANY_FRAME`) (IMPL).
+8. **AV1 payload.** Dolby's public text gives only the country code 0xB5 and the provider code
+   0x003B (SPEC). The rest is IMPL, and FFmpeg and dovi_tool agree on it: provider-oriented code
+   0x00000800, EMDF header 0x01BE6841 (27 bits), the payload size as `variable_bits(8)`, the
+   payload, the footer 0x400 (17 bits), then 1-bits to the byte boundary. The T.35 payload is
+   the RPU without 0x19 and without the trailing zero bytes after 0x80, with the CRC and 0x80
+   kept; readers add 0x19 back. FFmpeg's reader takes payload sizes 6 to 512 bytes only, but its
+   writer goes up to 64 KiB, and dovi_tool has no upper limit: dovi-rs writes at most 512 bytes
+   (so FFmpeg players keep the RPU) and reads up to the 64 KiB RPU limit.
 9. **Sample entry.** `av01` with a `dvvC` record: Chromium keeps the base codec for
    compatibility ids 1, 2 and 4 and plays the track as AV1 HLG (IMPL). Firefox has no `dav1`
    handling, so a `dav1` sample entry is probably not playable there (INFERRED).
@@ -101,10 +121,24 @@ Bytes in, bytes out; nothing reads a file.
 - `av1`: `rpu_from_t35(payload, ..)` (the payload after the metadata type: country code 0xB5,
   provider code 0x003B, provider-oriented code 0x00000800, EMDF header 0x01BE6841, size, footer
   0x400 checked; 0x19 put back) and `t35_from_rpu(payload, ..)` (0x19 and the trailing zeros
-  dropped, `variable_bits(8)` size, 1-bit padding; a payload outside 6..512 bytes is refused).
-  The OBU header and size are the caller's.
-- `config`: `DoviConfig::parse` and `write` for the 24-byte `dvcC`, `dvvC` and `dvwC` payloads,
-  and `level(limits, width, height, rate)` from Dolby's levels table, with FFmpeg's `dv_levels` as a
+  dropped, `variable_bits(8)` size, 1-bits to the byte boundary; a payload outside 6..512 bytes
+  is refused on write, and one of 64 KiB or more on read, so that the RPU fits `Rpu::parse`).
+  The OBU header and size are the caller's, and so are the OBU trailing bits: a single `0x80`
+  byte after the EMDF padding, which dav1d (`obu.c`) strips before it hands the T.35 bytes to
+  FFmpeg. The reader is stricter than FFmpeg and dovi_tool, which stop after the footer: it
+  wants the 1-bit padding and nothing after it, so the form is canonical and a write of a read
+  payload gives the same bytes. An EMDF payload size of 256 is written in two groups
+  (`00000000 1 00000000 0`), as FFmpeg does; the oracle's writer (the `dolby_vision` crate
+  3.4.0) refuses that size (its `variable_bits` writer tests `value > 256` and then cannot fit
+  256 in 8 bits), so the unit tests check it against FFmpeg's form, not against the oracle.
+- `config`: `DoviConfig::parse` and `write` for the 24-byte record (finding 3), all fields kept
+  for a byte-exact round trip, the 10 feature flags included; `box_type()` gives `dvcC` or
+  `dvvC` by Dolby's rule (never `dvwC`; the parser reads all three); `validate()` checks the
+  version and `dv_md_compression` rules, and that the reserved feature flags (1 to 9) and the
+  reserved bits are zero, as v2.7.1 says (a later revision that defines them needs a change
+  here; `parse` keeps them either way). `level(limits, width, height, rate_num, rate_den)` gives
+  the lowest level whose pixel rate (width x height x rate_num / rate_den, rounded up) and width
+  fit Dolby's levels table (Dolby has no height limit), with FFmpeg's `dv_levels` as a
   cross-check in a test. Known difference: level 12 high tier, Dolby 480 against FFmpeg 450.
 - `rewrite` (later): the RPUs keyed by source presentation order in, the RPUs of the copy's
   frames in presentation order out. An RPU of profile 5 or 7 is refused. A dropped frame's RPU

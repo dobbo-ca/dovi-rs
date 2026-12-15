@@ -29,6 +29,9 @@ assert_eq!(bytes, payload);
 ```
 
 `hevc::rpu_from_nal` and `hevc::nal_from_rpu` convert between a NAL unit (`7C 01`) and a payload.
+`av1::rpu_from_t35` and `av1::t35_from_rpu` do the same for the ITU-T T.35 payload of an AV1
+metadata OBU. `config::DoviConfig` reads and writes the 24-byte `dvcC`/`dvvC` record, and
+`config::level` gives the level for a coded size and frame rate.
 
 ## Resource limits
 
