@@ -199,6 +199,11 @@ where downloaded, and run in CI only; they are never dependencies.
    parse to the same value and the CRC is valid. The rewritten RPUs, injected into an x265
    encode of the scaled kept frames, show on all 36 frames in ffprobe with
    `-err_detect crccheck+explode`. A report, not a gate, gives per kept frame how far our L1
-   number (above) on the copy frame is from the same number on the source frame.
+   number (above) on the copy frame is from the same number on the source frame. The test
+   pattern has thin lines that a 2x downscale averages away, so a second report does the same
+   on a clip closer to real video: 24 frames of 1920x1080 made in CI by FFmpeg (moving soft
+   gradients and a square with a radial fill, blurred, with mild noise; all seeds fixed), the
+   first 24 p84 RPUs, the same drop rule (18 kept) and 960x540. Its two x265 encodes use `--preset
+   ultrafast`, which loses more than a real encode; its report line says so.
 
 Fuzz targets (weekly): `rpu`, then `hevc`, `av1`, `config` and `rewrite`.

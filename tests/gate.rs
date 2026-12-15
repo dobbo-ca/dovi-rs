@@ -621,9 +621,10 @@ fn rewrite_dir() -> Option<PathBuf> {
     Some(PathBuf::from(dir))
 }
 
-/// The source frames that the copy keeps: every frame but those with `i % 4 == 2`.
-fn kept_frames() -> Vec<usize> {
-    (0..SRC_FRAMES).filter(|i| i % 4 != 2).collect()
+/// The source frames that the copy keeps out of `frames`: every frame but those with
+/// `i % 4 == 2`.
+fn kept_frames(frames: usize) -> Vec<usize> {
+    (0..frames).filter(|i| i % 4 != 2).collect()
 }
 
 /// The parsed RPUs of `p84.bin`.
@@ -792,27 +793,28 @@ fn l1_of(luma: &[u8], lut: &[f64]) -> Option<[f64; 3]> {
     (n > 0).then(|| [min, sum / f64::from(n), max])
 }
 
-/// Row 5, report only: how far an L1 computed from the luma of the scaled copy would be from
-/// one computed from the luma of the source frame. Both go through the luma curve of the source
-/// RPU. Nothing is asserted about the numbers.
-#[test]
-fn l1_gap_report() {
+/// One L1 report: a source and a copy, each a yuv420p10le gate file. The source has `frames`
+/// frames of `sizes[0]`, the copy its kept frames of `sizes[1]`; source frame `k` goes through
+/// the luma curve of p84 RPU `k`. `note` goes at the end of the report line.
+fn l1_report(names: [&str; 2], frames: usize, sizes: [(usize, usize); 2], note: &str) {
     let Some(dir) = rewrite_dir() else {
         return;
     };
     let sources = parse_p84(&dir);
-    let src_yuv = read_gate_file(&dir, "src.yuv");
-    let copy_yuv = read_gate_file(&dir, "copy.yuv");
-    let kept = kept_frames();
-    let src_bytes = SRC_FRAMES * SRC_SIZE.0 * SRC_SIZE.1 * 3;
-    assert_eq!(src_yuv.len(), src_bytes, "src.yuv size");
-    let copy_bytes = kept.len() * COPY_SIZE.0 * COPY_SIZE.1 * 3;
-    assert_eq!(copy_yuv.len(), copy_bytes, "copy.yuv size");
+    assert!(frames <= sources.len(), "more frames than RPUs");
+    let src_yuv = read_gate_file(&dir, names[0]);
+    let copy_yuv = read_gate_file(&dir, names[1]);
+    let kept = kept_frames(frames);
+    let [src_size, copy_size] = sizes;
+    let src_bytes = frames * src_size.0 * src_size.1 * 3;
+    assert_eq!(src_yuv.len(), src_bytes, "{} size", names[0]);
+    let copy_bytes = kept.len() * copy_size.0 * copy_size.1 * 3;
+    assert_eq!(copy_yuv.len(), copy_bytes, "{} size", names[1]);
     let mut worst = [0.0f64; 3];
     for (j, k) in kept.iter().enumerate() {
         let lut = luma_lut(&sources[*k]);
-        let a = l1_of(luma_of(&src_yuv, *k, SRC_SIZE), &lut).expect("source frame has luma");
-        let b = l1_of(luma_of(&copy_yuv, j, COPY_SIZE), &lut).expect("copy frame has luma");
+        let a = l1_of(luma_of(&src_yuv, *k, src_size), &lut).expect("source frame has luma");
+        let b = l1_of(luma_of(&copy_yuv, j, copy_size), &lut).expect("copy frame has luma");
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         println!(
             "frame {k} min {:.1} avg {:.1} max {:.1} delta min {:+.1} avg {:+.1} max {:+.1}",
@@ -823,10 +825,30 @@ fn l1_gap_report() {
         }
     }
     println!(
-        "L1 gap report: max |delta| min {:.1} avg {:.1} max {:.1} (12-bit PQ codes, {} frames)",
+        "L1 gap report: max |delta| min {:.1} avg {:.1} max {:.1} (12-bit PQ codes, {} frames{})",
         worst[0],
         worst[1],
         worst[2],
-        kept.len()
+        kept.len(),
+        note
     );
+}
+
+/// Row 5, report only: how far an L1 computed from the luma of the scaled copy would be from
+/// one computed from the luma of the source frame. Both go through the luma curve of the source
+/// RPU. Nothing is asserted about the numbers.
+#[test]
+fn l1_gap_report() {
+    let names = ["src.yuv", "copy.yuv"];
+    l1_report(names, SRC_FRAMES, [SRC_SIZE, COPY_SIZE], "");
+}
+
+/// Row 5, report only: the same on 24 frames of a 1920x1080 clip of soft gradients and shapes
+/// with mild noise, scaled to 960x540. Both encodes are x265 ultrafast, which loses more than a
+/// real encode, so the line says so.
+#[test]
+fn l1_gap_report_smooth() {
+    let names = ["smooth_src.yuv", "smooth_copy.yuv"];
+    let sizes = [(1920, 1080), (960, 540)];
+    l1_report(names, 24, sizes, ", 1920x1080 to 960x540, x265 ultrafast");
 }

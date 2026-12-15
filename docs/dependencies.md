@@ -20,4 +20,6 @@ test pattern with libaom (`libaom-av1`, IVF output) and `ffprobe` decodes with l
 (`-c:v libdav1d`) to show the parsed Dolby Vision metadata. The IVF muxer pulls in the
 `av1_metadata` filter by itself, so the FFmpeg configure line did not change for row 4. Gate
 row 5 (rewrite) adds the `rawvideo` demuxer and the `select` and `setpts` filters, to make the
-scaled copy without the dropped frames from the decoded source.
+scaled copy without the dropped frames from the decoded source, and the `gradients`, `gblur`,
+`overlay` and `noise` filters, to make the 1920x1080 clip of the second L1 report. All are in
+the same pinned FFmpeg source; nothing new is downloaded.
