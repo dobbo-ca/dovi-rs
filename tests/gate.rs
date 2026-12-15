@@ -781,8 +781,8 @@ fn luma_of(yuv: &[u8], n: usize, size: (usize, usize)) -> &[u8] {
 /// The minimum, mean and maximum of the L1 values of the luma samples; `None` for no samples.
 fn l1_of(luma: &[u8], lut: &[f64]) -> Option<[f64; 3]> {
     let (mut min, mut max, mut sum, mut n) = (f64::MAX, 0.0f64, 0.0, 0u32);
-    for s in luma.chunks_exact(2) {
-        let code = usize::from(u16::from_le_bytes([s[0], s[1]]));
+    for s in luma.as_chunks::<2>().0 {
+        let code = usize::from(u16::from_le_bytes(*s));
         let l = lut[code.min(lut.len() - 1)];
         min = min.min(l);
         max = max.max(l);
