@@ -115,6 +115,8 @@ fn oracle_write_back_matches() {
             let name = file.display();
             let oracle = file.with_extension("oracle.bin");
             if !oracle.exists() {
+                let needed = std::env::var_os("DOVI_GATE_ORACLE").is_some();
+                assert!(!needed, "{name}: no oracle output");
                 println!("{name}: no oracle output, skipped");
                 continue;
             }

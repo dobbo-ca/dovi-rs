@@ -10,7 +10,7 @@ pub struct Limits {
     /// charged before it is allocated. More is [`Error::LimitExceeded`].
     pub max_alloc: usize,
     /// Most OS threads of one call (default `std::thread::available_parallelism`). This crate
-    /// never spawns a thread; the field exists for the shared convention.
+    /// never spawns a thread; the field is reserved for later versions.
     pub max_threads: usize,
 }
 

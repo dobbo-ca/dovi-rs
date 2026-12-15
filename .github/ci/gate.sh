@@ -64,6 +64,6 @@ for f in "${fixtures[@]}"; do
 done
 
 echo "== row 2: the oracle's write-back against the source bytes"
-DOVI_GATE_DIR="$out" cargo test --locked --test gate -- --nocapture
+DOVI_GATE_DIR="$out" DOVI_GATE_ORACLE=1 cargo test --locked --test gate -- --nocapture
 
 echo "gate passed"

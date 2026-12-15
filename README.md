@@ -6,7 +6,7 @@ names of the `dolby_vision` crate. `Rpu::write` gives the same bytes back for an
 value, including padding and tail bits. Pure Rust, no dependencies, no `unsafe`. Apache-2.0; see
 `NOTICE`.
 
-Dependency: `dovi = "0.1"`
+Dependency (not on crates.io; pin a `rev`): `dovi = { git = "https://github.com/dobbo-ca/dovi-rs" }`
 
 ## Quick start
 

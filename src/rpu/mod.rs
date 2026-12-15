@@ -169,6 +169,12 @@ impl Rpu {
         }
         w.align()?;
         if let Some(bytes) = &self.remaining {
+            // The parser reads an empty tail as none, and 2 or more tail bytes after DM data
+            // without CM v4.0 as CM v4.0: such a value does not parse back the same.
+            ensure(!bytes.is_empty())?;
+            let dm = self.vdr_dm_data.as_ref();
+            let no_v40 = dm.is_some_and(|d| d.cmv40_metadata.is_none());
+            ensure(!(no_v40 && bytes.len() >= 2))?;
             for &b in bytes {
                 w.write(8, u64::from(b))?;
             }
@@ -685,7 +691,27 @@ mod tests {
     fn truncation_at_every_byte_is_an_error() {
         let bytes = round_trip(sample_rpu());
         for len in 0..bytes.len() {
-            assert!(parse(&bytes[..len]).is_err(), "len {len}");
+            let r = parse(&bytes[..len]);
+            assert!(matches!(r, Err(Error::Malformed(_))), "len {len}: {r:?}");
+        }
+    }
+
+    #[test]
+    fn truncated_fields_under_a_valid_crc_are_malformed_or_exact() {
+        let bytes = round_trip(sample_rpu());
+        let covered = &bytes[1..bytes.len() - 5];
+        let limits = Limits::default();
+        let cancel = AtomicBool::new(false);
+        for k in 0..covered.len() {
+            let mut b = vec![0x19];
+            b.extend_from_slice(&covered[..k]);
+            b.extend_from_slice(&[0, 0, 0, 0, 0x80]);
+            fix_crc(&mut b);
+            match Rpu::parse(&b, &limits, &cancel) {
+                Err(Error::Malformed(_)) => {}
+                Ok(rpu) => assert_eq!(rpu.write(&limits, &cancel).unwrap(), b, "k {k}"),
+                Err(e) => panic!("k {k}: {e:?}"),
+            }
         }
     }
 
