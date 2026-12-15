@@ -18,8 +18,8 @@ Third-party code
    2026 quietvoid).
 
    Files that carry ported code: src/rpu/mod.rs, src/rpu/header.rs, src/rpu/mapping.rs,
-   src/rpu/nlq.rs, src/rpu/dm.rs, src/rpu/ext.rs, examples/dump.rs. Each names its source in a
-   header comment.
+   src/rpu/nlq.rs, src/rpu/dm.rs, src/rpu/ext.rs, src/hevc.rs, examples/dump.rs. Each names its
+   source in a header comment.
 
    Licence text:
 

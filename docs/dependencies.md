@@ -9,6 +9,11 @@ Other crates and tools in the repo, none of them linked into the crate:
 | `tests/fuzz/` | `libfuzzer-sys` | the fuzz targets; only the fuzz crate depends on it |
 | CI image | `dovi_tool` 2.3.4 | makes the test RPUs (`generate`) and is a reference; the release tarball is checked by SHA-256, one per architecture |
 | `.github/ci/oracle/` | `dolby_vision` 3.4.0 (CI only) | the oracle the field dump is compared with; its own Cargo workspace and `Cargo.lock` |
+| CI gate image | FFmpeg 9.1 | `ffprobe` checks that a decoder reads our RPUs (CRC checked) and `ffmpeg` makes the test pattern; built in CI from the release tarball (SHA-256 `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`) with Debian bookworm's libdav1d 1.0.0 and libaom 3.6.0, in its own Docker stage; Debian's FFmpeg is not installed |
+| CI gate image | x265 3.5 | encodes the HLG Main 10 test stream; the Debian bookworm package `3.5-2` |
 
-Tools added later, CI only and pinned the same way (checked by SHA-256 where downloaded): FFmpeg
-and x265.
+FFmpeg, x265 and the Debian libraries are CI only: they are in the gate image, not in the test
+image, and none of them is linked into the crate. The FFmpeg stage is cached with the gate job's
+layers and is reused while its pinned versions, build script, base image and cache entry are
+unchanged. The AV1 encoder
+(libaom) is already in the build, for the AV1 gate row.

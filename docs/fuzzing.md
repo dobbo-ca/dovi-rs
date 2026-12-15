@@ -5,8 +5,10 @@
 | Target | What it checks |
 |---|---|
 | `rpu` | `Rpu::parse` with `Limits::default()`; no panic; if it parses, `Rpu::write` succeeds, the bytes equal the input, and they parse to an equal `Rpu` |
+| `hevc` | `hevc::rpu_from_nal` with `Limits::default()`; no panic; if it succeeds, `hevc::nal_from_rpu` of the result succeeds (up to the 64 KiB payload cap), has no `00 00 00`, `00 00 01` or `00 00 02` after the header, and `rpu_from_nal` of it gives the same payload |
 
-The input is the RPU payload as it is (it starts with `0x19`). There is no option byte and no
+The `rpu` input is the RPU payload as it is (it starts with `0x19`). The `hevc` input is a NAL
+unit, tried as it is and with `7C 01` put in front. There is no option byte and no
 seed corpus: the fuzzer grows its own. Inputs that a run grows go to
 `tests/fuzz/corpus/<target>`; the workflow keeps them in an Actions cache and uploads them as the
 `corpus-<target>` artifact.

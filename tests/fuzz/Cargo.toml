@@ -21,3 +21,10 @@ path = "fuzz_targets/rpu.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "hevc"
+path = "fuzz_targets/hevc.rs"
+test = false
+doc = false
+bench = false

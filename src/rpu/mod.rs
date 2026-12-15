@@ -28,7 +28,7 @@ use std::sync::atomic::AtomicBool;
 pub const NUM_COMPONENTS: usize = 3;
 
 /// One RPU is at most 64 KiB.
-const MAX_RPU_BYTES: usize = 1 << 16;
+pub(crate) const MAX_RPU_BYTES: usize = 1 << 16;
 
 /// The terminator after the CRC.
 const FINAL_BYTE: u8 = 0x80;

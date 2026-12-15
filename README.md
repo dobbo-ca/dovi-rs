@@ -28,6 +28,8 @@ let bytes = rpu.write(&limits, &cancel)?;
 assert_eq!(bytes, payload);
 ```
 
+`hevc::rpu_from_nal` and `hevc::nal_from_rpu` convert between a NAL unit (`7C 01`) and a payload.
+
 ## Resource limits
 
 There is no unlimited entry point. Every call that parses or writes takes a `Limits` and a

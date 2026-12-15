@@ -92,7 +92,12 @@ Bytes in, bytes out; nothing reads a file.
   refusing 5 and 7 is the rewrite's job, and 8.1 is told from 8.4 only by the compatibility id
   of the configuration record. An unmodified `Rpu` writes the same bytes, CRC included.
 - `hevc`: `rpu_from_nal(nal, ..)` (header `7C 01` checked, emulation prevention removed) and
-  `nal_from_rpu(payload, ..)` (emulation prevention added).
+  `nal_from_rpu(payload, ..)` (emulation prevention added). Removal matches the `dolby_vision`
+  crate. Insertion matches it too, except that the crate never escapes the first three payload
+  bytes; dovi-rs escapes them, so a payload that starts `00 00 0x` cannot put a start code after
+  the header (an RPU starts with 0x19, so its bytes are the same). Like the crate, nothing is
+  appended after a final `00 00`: an RPU with trailing zero bytes gives a NAL unit that ends in
+  `00`, and Annex B readers drop those zeros.
 - `av1`: `rpu_from_t35(payload, ..)` (the payload after the metadata type: country code 0xB5,
   provider code 0x003B, provider-oriented code 0x00000800, EMDF header 0x01BE6841, size, footer
   0x400 checked; 0x19 put back) and `t35_from_rpu(payload, ..)` (0x19 and the trailing zeros
