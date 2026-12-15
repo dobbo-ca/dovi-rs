@@ -94,7 +94,7 @@ RUN set -eu; \
       --enable-protocol=file,pipe --enable-demuxer=hevc,ivf,rawvideo --enable-muxer=null,rawvideo,ivf \
       --enable-parser=hevc,av1 --enable-decoder=hevc,libdav1d,wrapped_avframe,rawvideo \
       --enable-encoder=libaom_av1,rawvideo --enable-indev=lavfi \
-      --enable-filter=testsrc2,format,scale,null,select,setpts; \
+      --enable-filter=testsrc2,format,scale,null,select,setpts,gradients,gblur,overlay,noise; \
     make -j"$(nproc)"; \
     make install; \
     cd /; rm -rf /tmp/ffmpeg-9.1 /tmp/ffmpeg-9.1.tar.xz

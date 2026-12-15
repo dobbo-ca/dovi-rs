@@ -22,7 +22,8 @@
 #        source RPUs but for L5 and the scene cut flag. They are injected into the copy and
 #        ffprobe with the CRC checked shows them on all 36 frames. A report (l1_gap_report) prints
 #        how far an L1 computed from the luma of the copy is from that of the source; it is not a
-#        pass or fail check.
+#        pass or fail check. A second report (l1_gap_report_smooth) does the same on a 1920x1080
+#        clip of soft gradients and shapes with mild noise, scaled to 960x540.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -234,5 +235,40 @@ test "$(wc -c < "$out/copy.yuv")" -eq 995328
 DOVI_GATE_DIR="$out" DOVI_GATE_REWRITE=1 cargo test --locked --test gate l1_gap_report \
     -- --nocapture --exact | tee "$out/l1_gap.txt"
 grep '^L1 gap report: ' "$out/l1_gap.txt"
+
+# A second L1 report, on a clip closer to real video than the test pattern: 24 frames of
+# 1920x1080 with two moving soft gradients, a soft round shape that moves over them, a blur and
+# mild noise with a fixed seed (no thin lines). The same drop rule (18 of 24 kept), scaled to
+# 960x540; both encodes with x265 --preset ultrafast, which loses more than a real encode.
+graph="gradients=s=1920x1080:r=24:type=linear:speed=0.02:nb_colors=3:seed=7"
+graph+=":c0=0x202020:c1=0x9a8a70:c2=0xe8e8e8[bg];"
+graph+="gradients=s=480x480:r=24:type=radial:nb_colors=2:c0=0xf0f0f0:c1=0x303030[shape];"
+graph+="[bg][shape]overlay=x='300+30*n':y='200+8*n',format=yuv420p,gblur=sigma=12,"
+graph+="noise=alls=3:allf=t:all_seed=1,format=yuv420p10le"
+ffmpeg -v error -filter_complex "$graph" -frames:v 24 -f rawvideo "$out/smooth_in.yuv"
+# 1920 * 1080 * 1.5 samples of 2 bytes, 24 frames.
+test "$(wc -c < "$out/smooth_in.yuv")" -eq 149299200
+x265 --input "$out/smooth_in.yuv" --input-res 1920x1080 --fps 24 --frames 24 --preset ultrafast \
+    --input-depth 10 --output-depth 10 --profile main10 \
+    --colorprim bt2020 --transfer arib-std-b67 --colormatrix bt2020nc --range limited \
+    --bframes 0 --keyint 24 --no-scenecut --output "$out/smooth_base.hevc"
+ffmpeg -v error -i "$out/smooth_base.hevc" -pix_fmt yuv420p10le -f rawvideo "$out/smooth_src.yuv"
+test "$(wc -c < "$out/smooth_src.yuv")" -eq 149299200
+ffmpeg -v error -f rawvideo -pix_fmt yuv420p10le -video_size 1920x1080 -framerate 24 \
+    -i "$out/smooth_src.yuv" \
+    -vf "select='not(eq(mod(n,4),2))',scale=960:540,setpts=N/(24*TB)" \
+    -pix_fmt yuv420p10le -f rawvideo "$out/smooth_copy_in.yuv"
+# 960 * 540 * 1.5 samples of 2 bytes, 18 frames.
+test "$(wc -c < "$out/smooth_copy_in.yuv")" -eq 27993600
+x265 --input "$out/smooth_copy_in.yuv" --input-res 960x540 --fps 24 --frames 18 \
+    --preset ultrafast --input-depth 10 --output-depth 10 --profile main10 \
+    --colorprim bt2020 --transfer arib-std-b67 --colormatrix bt2020nc --range limited \
+    --bframes 0 --keyint 24 --no-scenecut --output "$out/smooth_copy.hevc"
+ffmpeg -v error -i "$out/smooth_copy.hevc" -pix_fmt yuv420p10le -f rawvideo \
+    "$out/smooth_copy.yuv"
+test "$(wc -c < "$out/smooth_copy.yuv")" -eq 27993600
+DOVI_GATE_DIR="$out" DOVI_GATE_REWRITE=1 cargo test --locked --test gate \
+    l1_gap_report_smooth -- --nocapture --exact | tee "$out/l1_gap_smooth.txt"
+grep '^L1 gap report: .*x265 ultrafast' "$out/l1_gap_smooth.txt"
 
 echo "gate passed"
