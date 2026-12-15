@@ -237,12 +237,14 @@ DOVI_GATE_DIR="$out" DOVI_GATE_REWRITE=1 cargo test --locked --test gate l1_gap_
 grep '^L1 gap report: ' "$out/l1_gap.txt"
 
 # A second L1 report, on a clip closer to real video than the test pattern: 24 frames of
-# 1920x1080 with two moving soft gradients, a soft round shape that moves over them, a blur and
-# mild noise with a fixed seed (no thin lines). The same drop rule (18 of 24 kept), scaled to
-# 960x540; both encodes with x265 --preset ultrafast, which loses more than a real encode.
+# 1920x1080 with two moving soft gradients, a square with a centred radial fill that moves
+# over them, a blur and mild noise (all seeds and points fixed, no thin lines). The same drop
+# rule (18 of 24 kept), scaled to 960x540; both encodes with x265 --preset ultrafast, which
+# loses more than a real encode.
 graph="gradients=s=1920x1080:r=24:type=linear:speed=0.02:nb_colors=3:seed=7"
 graph+=":c0=0x202020:c1=0x9a8a70:c2=0xe8e8e8[bg];"
-graph+="gradients=s=480x480:r=24:type=radial:nb_colors=2:c0=0xf0f0f0:c1=0x303030[shape];"
+graph+="gradients=s=480x480:r=24:type=radial:nb_colors=2:seed=11:speed=0"
+graph+=":x0=240:y0=240:x1=240:y1=0:c0=0xf0f0f0:c1=0x303030[shape];"
 graph+="[bg][shape]overlay=x='300+30*n':y='200+8*n',format=yuv420p,gblur=sigma=12,"
 graph+="noise=alls=3:allf=t:all_seed=1,format=yuv420p10le"
 ffmpeg -v error -filter_complex "$graph" -frames:v 24 -f rawvideo "$out/smooth_in.yuv"
