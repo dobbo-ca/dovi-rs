@@ -11,6 +11,11 @@
 #        examples/inject_hevc.rs: `dovi_tool extract-rpu` gives the same RPUs back, and ffprobe
 #        with the CRC checked shows the RPU data and the parsed metadata on every frame; with
 #        one CRC flipped it shows them on one frame less.
+# Row 4: a libaom encode of the same pattern as 10-bit HLG AV1 in IVF, with the p84 RPUs injected
+#        as metadata OBUs by examples/inject_av1.rs: ffprobe (libdav1d, CRC checked) shows the
+#        parsed metadata on every frame, equal to our parse field by field, and on one frame
+#        less with one CRC flipped; the oracle's T.35 payload is ours, and the oracle unwraps
+#        ours to the source RPUs.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -137,5 +142,50 @@ if grep -q '^frames\.frame\.10\..*Dolby Vision' "$out/p84.corrupt.probe.txt"; th
     echo "ffprobe: frame 10 kept the RPU with the bad CRC" >&2
     exit 1
 fi
+
+echo "== row 4: AV1 carriage"
+# The same test pattern, encoded as 10-bit HLG AV1 in IVF with libaom. No look-ahead and no
+# alt-ref frames, so every temporal unit holds one shown frame, in display order.
+ffmpeg -v error -f lavfi -i "testsrc2=size=$size:rate=24" -frames:v 48 -pix_fmt yuv420p10le \
+    -c:v libaom-av1 -cpu-used 8 -g 24 -lag-in-frames 0 -auto-alt-ref 0 -crf 30 -b:v 0 \
+    -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc -color_range tv \
+    -f ivf "$out/base.ivf"
+test -s "$out/base.ivf"
+
+cargo build --locked --example inject_av1
+inject_av1=target/debug/examples/inject_av1
+# --dump-t35 also writes our T.35 bytes of every RPU, for the oracle.
+"$inject_av1" --dump-t35 "$out/p84.t35" "$out/base.ivf" "$out/p84.bin" "$out/p84.av1.ivf"
+# The same stream with one bit of the CRC of RPU 10 flipped.
+"$inject_av1" --corrupt-crc 10 "$out/base.ivf" "$out/p84.bin" "$out/p84.corrupt.av1.ivf"
+
+# ffprobe with libdav1d and the CRC checked. FFmpeg exports only the parsed metadata for AV1,
+# not the raw RPU data, so the expected count of "Dolby Vision RPU Data" is 0.
+probe_av1() {
+    ffprobe -v error -c:v libdav1d -err_detect crccheck+explode -select_streams v:0 \
+        -show_frames -of flat "$1"
+}
+probe_av1 "$out/p84.av1.ivf" > "$out/p84.av1.probe.txt"
+expect "$out/p84.av1.probe.txt" 48 0 48
+
+# Negative check: RPU 10 is dropped, the frame still decodes.
+probe_av1 "$out/p84.corrupt.av1.ivf" > "$out/p84.corrupt.av1.probe.txt"
+expect "$out/p84.corrupt.av1.probe.txt" 48 0 47
+if grep -q '^frames\.frame\.10\..*Dolby Vision' "$out/p84.corrupt.av1.probe.txt"; then
+    echo "ffprobe: frame 10 kept the RPU with the bad CRC" >&2
+    exit 1
+fi
+
+# The metadata that ffprobe prints is our parse of the RPUs, field by field.
+DOVI_GATE_DIR="$out" DOVI_GATE_AV1=1 cargo test --locked --test gate av1_probe_matches \
+    -- --nocapture --exact | tee "$out/av1_probe.txt"
+grep -q 'ffprobe printed our parse of 48 RPUs' "$out/av1_probe.txt"
+
+# The oracle writes its own T.35 payload of every RPU and unwraps ours.
+"$oracle" t35 "$out/p84.bin" "$out/p84.oracle.t35"
+"$oracle" unwrap "$out/p84.t35" "$out/p84.oracle.rpus"
+DOVI_GATE_DIR="$out" DOVI_GATE_AV1=1 cargo test --locked --test gate av1_oracle_matches \
+    -- --nocapture --exact | tee "$out/av1_oracle.txt"
+grep -q 'the oracle agrees on 48 T.35 payloads' "$out/av1_oracle.txt"
 
 echo "gate passed"

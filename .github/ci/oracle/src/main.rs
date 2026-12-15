@@ -6,6 +6,12 @@
 //! - `oracle write <RPU.bin> <out.bin>` parses every RPU and writes it back with the crate's
 //!   writer. `out.bin` is the written payloads (they start with 0x19, with no emulation
 //!   prevention), each after its length as 4 bytes, big endian.
+//! - `oracle t35 <RPU.bin> <out.bin>` writes the crate's own T.35 bytes of the AV1 metadata OBU
+//!   for every RPU (`write_av1_rpu_metadata_obu_t35_complete`: 0xB5 to the EMDF padding), each
+//!   after its length.
+//! - `oracle unwrap <t35.bin> <out.bin>` reads length-prefixed T.35 payloads (of the dovi
+//!   crate), parses each with `parse_itu_t35_dovi_metadata_obu`, and writes the RPU back with
+//!   `write_rpu`, each after its length.
 //!
 //! The flattening rules of `dump`, which `examples/dump.rs` of the dovi crate follows:
 //!
@@ -120,13 +126,61 @@ fn write_back(input: &str, output: &str) -> Result<(), String> {
     std::fs::write(output, out).map_err(|e| format!("{output}: {e}"))
 }
 
+fn push_with_length(out: &mut Vec<u8>, payload: &[u8]) -> Result<(), String> {
+    let len = u32::try_from(payload.len()).map_err(|e| e.to_string())?;
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(payload);
+    Ok(())
+}
+
+/// `DoviRpu::write_av1_rpu_metadata_obu_t35_complete` of every RPU: the T.35 bytes of the
+/// metadata OBU, from the country code 0xB5 to the EMDF padding (no OBU trailing bits).
+fn t35(input: &str, output: &str) -> Result<(), String> {
+    let mut out = Vec::new();
+    for (i, rpu) in parse_all(input)?.iter().enumerate() {
+        let payload = rpu
+            .write_av1_rpu_metadata_obu_t35_complete()
+            .map_err(|e| format!("RPU {i}: {e:#}"))?;
+        push_with_length(&mut out, &payload)?;
+    }
+    std::fs::write(output, out).map_err(|e| format!("{output}: {e}"))
+}
+
+/// Parses each length-prefixed T.35 payload with `DoviRpu::parse_itu_t35_dovi_metadata_obu` and
+/// writes the RPU back with `write_rpu`, each after its length.
+fn unwrap(input: &str, output: &str) -> Result<(), String> {
+    let data = std::fs::read(input).map_err(|e| format!("{input}: {e}"))?;
+    let mut rest = data.as_slice();
+    let mut out = Vec::new();
+    let mut n = 0;
+    while !rest.is_empty() {
+        let (head, tail) = rest.split_at_checked(4).ok_or("truncated length")?;
+        let len = u32::from_be_bytes(head.try_into().map_err(|_| "length")?);
+        let (body, tail) = tail.split_at_checked(len as usize).ok_or("truncated payload")?;
+        let rpu = DoviRpu::parse_itu_t35_dovi_metadata_obu(body)
+            .map_err(|e| format!("T.35 payload {n}: {e:#}"))?;
+        let payload = rpu.write_rpu().map_err(|e| format!("T.35 payload {n}: {e:#}"))?;
+        push_with_length(&mut out, &payload)?;
+        rest = tail;
+        n += 1;
+    }
+    if n == 0 {
+        return Err(format!("{input}: no T.35 payload"));
+    }
+    std::fs::write(output, out).map_err(|e| format!("{output}: {e}"))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
         ["dump", input] => dump(input),
         ["write", input, output] => write_back(input, output),
-        _ => Err("usage: oracle dump <RPU.bin> | oracle write <RPU.bin> <out.bin>".to_string()),
+        ["t35", input, output] => t35(input, output),
+        ["unwrap", input, output] => unwrap(input, output),
+        _ => Err("usage: oracle dump <RPU.bin> | oracle write <RPU.bin> <out.bin> | \
+                  oracle t35 <RPU.bin> <out.bin> | oracle unwrap <t35.bin> <out.bin>"
+            .to_string()),
     };
     if let Err(e) = result {
         eprintln!("oracle: {e}");

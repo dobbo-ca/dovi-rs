@@ -28,3 +28,17 @@ path = "fuzz_targets/hevc.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "av1"
+path = "fuzz_targets/av1.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config"
+path = "fuzz_targets/config.rs"
+test = false
+doc = false
+bench = false

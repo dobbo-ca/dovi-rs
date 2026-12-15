@@ -11,9 +11,21 @@
 //! - `hevc_extract_matches`: the RPUs that `dovi_tool extract-rpu` reads from the HEVC stream
 //!   with our RPUs injected (`p84.extracted.bin`) are the RPUs of `p84.bin`. With `DOVI_GATE_HEVC`
 //!   set a missing `p84.extracted.bin` fails; without it the test is skipped.
+//! - `av1_probe_matches`: every key that ffprobe prints for the Dolby Vision metadata of a frame
+//!   of the AV1 stream made by `inject_av1` (`p84.av1.probe.txt`) is the value of our parse of
+//!   RPU N of `p84.bin`. It runs when `DOVI_GATE_AV1` is set (a missing file then fails).
+//! - `av1_oracle_matches`: our T.35 bytes of every RPU (`p84.t35`) are the oracle's
+//!   (`p84.oracle.t35`), and the oracle unwraps them to the source RPUs (`p84.oracle.rpus`).
+//!   Both files are lists of byte strings, each after its length as 4 bytes, big endian. It runs
+//!   when `DOVI_GATE_AV1` is set.
 
 use dovi::Limits;
+use dovi::av1::rpu_from_t35;
 use dovi::rpu::Rpu;
+use dovi::rpu::dm::VdrDmData;
+use dovi::rpu::mapping::{DoviMappingMethod, DoviReshapingCurve, RpuDataMapping};
+use dovi::rpu::nlq::RpuDataNlq;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -164,4 +176,415 @@ fn hevc_extract_matches() {
         assert!(a == b, "RPU {i}: dovi_tool extracted other bytes");
     }
     println!("dovi_tool extracted the same {} RPUs", want.len());
+}
+
+/// The directory of the gate files if row 4 is on: `DOVI_GATE_DIR` and `DOVI_GATE_AV1` are set.
+fn av1_dir() -> Option<PathBuf> {
+    let Some(dir) = std::env::var_os("DOVI_GATE_DIR") else {
+        println!("DOVI_GATE_DIR is not set: gate test skipped");
+        return None;
+    };
+    if std::env::var_os("DOVI_GATE_AV1").is_none() {
+        println!("DOVI_GATE_AV1 is not set: gate test skipped");
+        return None;
+    }
+    Some(PathBuf::from(dir))
+}
+
+/// A gate file; with `DOVI_GATE_AV1` set a missing file fails the test.
+fn read_gate_file(dir: &Path, name: &str) -> Vec<u8> {
+    let path = dir.join(name);
+    let read = std::fs::read(&path);
+    read.unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The byte strings of a file of strings that are each after their length (4 bytes, big endian).
+fn length_prefixed(data: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut rest = data;
+    while !rest.is_empty() {
+        let (head, tail) = rest.split_at_checked(4).expect("truncated length");
+        let head: [u8; 4] = head.try_into().expect("4 bytes");
+        let len = usize::try_from(u32::from_be_bytes(head)).expect("length");
+        let (body, tail) = tail.split_at_checked(len).expect("truncated string");
+        out.push(body.to_vec());
+        rest = tail;
+    }
+    out
+}
+
+/// An RPU without the zero bytes after its 0x80 terminator.
+fn strip_zeros(rpu: &[u8]) -> &[u8] {
+    let end = rpu.iter().rposition(|b| *b != 0).map_or(0, |p| p + 1);
+    &rpu[..end]
+}
+
+/// Row 4: the T.35 bytes of `inject_av1` are the oracle's (the `dolby_vision` writer), and the
+/// oracle's parser gives back the source RPUs.
+///
+/// Any difference fails. The oracle's writer refuses an EMDF payload size of exactly 256 (its
+/// `variable_bits` writer tests `value > 256` and then cannot fit 256 in 8 bits), so `oracle t35`
+/// fails on such a fixture; the fixtures' sizes are far from 256, and the unit tests of
+/// `src/av1.rs` check that size against FFmpeg's form.
+#[test]
+fn av1_oracle_matches() {
+    let Some(dir) = av1_dir() else {
+        return;
+    };
+    let split = read_payloads(&dir.join("p84.bin"));
+    let source = split.unwrap_or_else(|e| panic!("p84.bin: {e}"));
+    let ours = length_prefixed(&read_gate_file(&dir, "p84.t35"));
+    let theirs = length_prefixed(&read_gate_file(&dir, "p84.oracle.t35"));
+    let unwrapped = length_prefixed(&read_gate_file(&dir, "p84.oracle.rpus"));
+    assert_eq!(ours.len(), source.len(), "our T.35 payloads");
+    assert_eq!(theirs.len(), source.len(), "the oracle's T.35 payloads");
+    assert_eq!(unwrapped.len(), source.len(), "the oracle's RPUs");
+    let limits = Limits::default();
+    let cancel = AtomicBool::new(false);
+    for (i, rpu) in source.iter().enumerate() {
+        let want = strip_zeros(rpu);
+        let t35 = &ours[i];
+        let back = rpu_from_t35(t35, &limits, &cancel);
+        let back = back.unwrap_or_else(|e| panic!("RPU {i}: {e:?}"));
+        assert!(strip_zeros(&back) == want, "RPU {i}: rpu_from_t35");
+        assert!(*t35 == theirs[i], "RPU {i}: T.35 differs from the oracle's");
+        let got = strip_zeros(&unwrapped[i]);
+        assert!(got == want, "RPU {i}: the oracle unwrapped other bytes");
+    }
+    let n = source.len();
+    println!("the oracle agrees on {n} T.35 payloads");
+}
+
+type Fields = BTreeMap<String, String>;
+type Vdr = HashMap<u64, RpuDataMapping>;
+
+/// The keys that ffprobe prints for Dolby Vision metadata and that this test does not compare.
+/// None: `print_dovi_metadata` of FFmpeg n9.1 prints the header, the mapping (with its curves and
+/// NLQ parameters) and the colour metadata, and every key is mapped below. It does not print the
+/// extension blocks (L1, L2, L5, L6, ...), so those are checked by the field dump against the
+/// oracle (row 2), not here. A key that ffprobe prints and that is not mapped fails the test.
+const UNMAPPED: &[&str] = &[];
+
+fn put_int(f: &mut Fields, key: &str, value: i128) {
+    f.insert(key.to_string(), value.to_string());
+}
+
+fn put_str(f: &mut Fields, key: &str, value: &str) {
+    f.insert(key.to_string(), format!("\"{value}\""));
+}
+
+/// A list that ffprobe prints as one string, the items after each other with a space.
+fn put_list(f: &mut Fields, key: &str, items: &[String]) {
+    put_str(f, key, &items.join(" "));
+}
+
+/// `put_ints! { f; "key" => value, ... }` puts each value as an integer.
+macro_rules! put_ints {
+    ($f:expr; $($key:literal => $value:expr),* $(,)?) => {
+        $( put_int($f, $key, i128::from($value)); )*
+    };
+}
+
+/// A signed coefficient as FFmpeg reads it: the integer part shifted up by the denominator,
+/// with the fraction bits or-ed in.
+fn coef(int: i64, frac: u64, denom: u64) -> Result<i64, String> {
+    let shift = u32::try_from(denom).map_err(|e| e.to_string())?;
+    let scale = 1i64.checked_shl(shift).ok_or("denominator")?;
+    let high = int.checked_mul(scale).ok_or("coefficient overflow")?;
+    Ok(high | frac as i64)
+}
+
+/// The same for an unsigned coefficient.
+fn ucoef(int: u64, frac: u64, denom: u64) -> Result<i64, String> {
+    let shift = u32::try_from(denom).map_err(|e| e.to_string())?;
+    let scale = 1u64.checked_shl(shift).ok_or("denominator")?;
+    let high = int.checked_mul(scale).ok_or("coefficient overflow")?;
+    Ok((high | frac) as i64)
+}
+
+fn header_fields(f: &mut Fields, rpu: &Rpu) -> Result<(), String> {
+    let h = &rpu.header;
+    if h.coefficient_data_type != 0 {
+        return Err("float coefficients are not compared".to_string());
+    }
+    if h.reserved_zero_3bits != 0 {
+        return Err("metadata compression is not compared".to_string());
+    }
+    put_ints! { f;
+        "rpu_type" => h.rpu_type,
+        "rpu_format" => h.rpu_format,
+        "vdr_rpu_profile" => h.vdr_rpu_profile,
+        "vdr_rpu_level" => h.vdr_rpu_level,
+        "chroma_resampling_explicit_filter_flag" => h.chroma_resampling_explicit_filter_flag,
+        "coef_data_type" => h.coefficient_data_type,
+        "coef_log2_denom" => h.coefficient_log2_denom,
+        "vdr_rpu_normalized_idc" => h.vdr_rpu_normalized_idc,
+        "bl_video_full_range_flag" => h.bl_video_full_range_flag,
+        "bl_bit_depth" => h.bl_bit_depth_minus8 + 8,
+        "el_bit_depth" => h.el_bit_depth_minus8 + 8,
+        "vdr_bit_depth" => h.vdr_bit_depth_minus8 + 8,
+        "spatial_resampling_filter_flag" => h.spatial_resampling_filter_flag,
+        "el_spatial_resampling_filter_flag" => h.el_spatial_resampling_filter_flag,
+        "disable_residual_flag" => h.disable_residual_flag,
+    }
+    Ok(())
+}
+
+/// The pieces of one curve, as ffprobe prints them under the component.
+fn piece_fields(
+    f: &mut Fields,
+    c: usize,
+    curve: &DoviReshapingCurve,
+    denom: u64,
+) -> Result<(), String> {
+    for p in 0..curve.pivots.len() - 1 {
+        let key = |name: &str| format!("components.component.{c}.pieces.piece.{p}.{name}");
+        let mut coefs = Vec::new();
+        match curve.mapping_idc {
+            DoviMappingMethod::Polynomial => {
+                let poly = curve.polynomial.as_ref().ok_or("no polynomial")?;
+                put_int(f, &key("mapping_idc"), 0);
+                put_str(f, &key("mapping_idc_name"), "polynomial");
+                let order = poly.poly_order_minus1[p] + 1;
+                put_int(f, &key("poly_order"), order.into());
+                let ints = &poly.poly_coef_int[p];
+                for (int, frac) in ints.iter().zip(&poly.poly_coef[p]) {
+                    coefs.push(coef(*int, *frac, denom)?.to_string());
+                }
+                put_list(f, &key("poly_coef"), &coefs);
+            }
+            DoviMappingMethod::MMR => {
+                let mmr = curve.mmr.as_ref().ok_or("no MMR")?;
+                put_int(f, &key("mapping_idc"), 1);
+                put_str(f, &key("mapping_idc_name"), "mmr");
+                let order = mmr.mmr_order_minus1[p] + 1;
+                put_int(f, &key("mmr_order"), order.into());
+                let constant = coef(mmr.mmr_constant_int[p], mmr.mmr_constant[p], denom)?;
+                put_int(f, &key("mmr_constant"), constant.into());
+                let rows = mmr.mmr_coef_int[p].iter().zip(&mmr.mmr_coef[p]);
+                for (row_int, row) in rows {
+                    for (int, frac) in row_int.iter().zip(row) {
+                        coefs.push(coef(*int, *frac, denom)?.to_string());
+                    }
+                }
+                put_list(f, &key("mmr_coef"), &coefs);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn nlq_fields(f: &mut Fields, c: usize, nlq: &RpuDataNlq, denom: u64) -> Result<(), String> {
+    let key = |name: &str| format!("components.component.{c}.{name}");
+    put_int(f, &key("nlq_offset"), nlq.nlq_offset[c].into());
+    let (int, frac) = (nlq.vdr_in_max_int[c], nlq.vdr_in_max[c]);
+    put_int(f, &key("vdr_in_max"), ucoef(int, frac, denom)?.into());
+    let int = nlq.linear_deadzone_slope_int[c];
+    let frac = nlq.linear_deadzone_slope[c];
+    let slope = ucoef(int, frac, denom)?;
+    put_int(f, &key("linear_deadzone_slope"), slope.into());
+    let int = nlq.linear_deadzone_threshold_int[c];
+    let frac = nlq.linear_deadzone_threshold[c];
+    let threshold = ucoef(int, frac, denom)?;
+    put_int(f, &key("linear_deadzone_threshold"), threshold.into());
+    Ok(())
+}
+
+fn mapping_fields(f: &mut Fields, m: &RpuDataMapping, denom: u64) -> Result<(), String> {
+    put_ints! { f;
+        "vdr_rpu_id" => m.vdr_rpu_id,
+        "mapping_color_space" => m.mapping_color_space,
+        "mapping_chroma_format_idc" => m.mapping_chroma_format_idc,
+        "num_x_partitions" => m.num_x_partitions_minus1 + 1,
+        "num_y_partitions" => m.num_y_partitions_minus1 + 1,
+    }
+    if m.nlq_method_idc.is_some() {
+        put_int(f, "nlq_method_idc", 0);
+        put_str(f, "nlq_method_idc_name", "linear_dz");
+    } else {
+        put_int(f, "nlq_method_idc", -1);
+        put_str(f, "nlq_method_idc_name", "none");
+    }
+    for (c, curve) in m.curves.iter().enumerate() {
+        // FFmpeg adds up the pivot values it reads and clips the sums to 16 bits.
+        let mut sum = 0u64;
+        let mut pivots = Vec::new();
+        for pivot in &curve.pivots {
+            sum += u64::from(*pivot);
+            pivots.push(sum.min(65535).to_string());
+        }
+        put_list(f, &format!("components.component.{c}.pivots"), &pivots);
+        piece_fields(f, c, curve, denom)?;
+        if let Some(nlq) = &m.nlq {
+            nlq_fields(f, c, nlq, denom)?;
+        }
+    }
+    Ok(())
+}
+
+/// FFmpeg keeps an offset above `i32::MAX` in an `AVRational` by halving both parts.
+fn offset_text(offset: u32) -> String {
+    if offset > i32::MAX as u32 {
+        format!("{}/{}", offset >> 1, 1u32 << 27)
+    } else {
+        format!("{offset}/{}", 1u32 << 28)
+    }
+}
+
+fn color_fields(f: &mut Fields, d: &VdrDmData) -> Result<(), String> {
+    if d.affected_dm_metadata_id != d.current_dm_metadata_id {
+        return Err("the two DM metadata ids differ".to_string());
+    }
+    put_ints! { f;
+        "dm_metadata_id" => d.affected_dm_metadata_id,
+        "scene_refresh_flag" => d.scene_refresh_flag,
+        "signal_eotf" => d.signal_eotf,
+        "signal_eotf_param0" => d.signal_eotf_param0,
+        "signal_eotf_param1" => d.signal_eotf_param1,
+        "signal_eotf_param2" => d.signal_eotf_param2,
+        "signal_bit_depth" => d.signal_bit_depth,
+        "signal_color_space" => d.signal_color_space,
+        "signal_chroma_format" => d.signal_chroma_format,
+        "signal_full_range_flag" => d.signal_full_range_flag,
+        "source_min_pq" => d.source_min_pq,
+        "source_max_pq" => d.source_max_pq,
+        "source_diagonal" => d.source_diagonal,
+    }
+    let ycc = vec![
+        format!("{}/8192", d.ycc_to_rgb_coef0),
+        format!("{}/8192", d.ycc_to_rgb_coef1),
+        format!("{}/8192", d.ycc_to_rgb_coef2),
+        format!("{}/8192", d.ycc_to_rgb_coef3),
+        format!("{}/8192", d.ycc_to_rgb_coef4),
+        format!("{}/8192", d.ycc_to_rgb_coef5),
+        format!("{}/8192", d.ycc_to_rgb_coef6),
+        format!("{}/8192", d.ycc_to_rgb_coef7),
+        format!("{}/8192", d.ycc_to_rgb_coef8),
+    ];
+    put_list(f, "ycc_to_rgb_matrix", &ycc);
+    let offsets = vec![
+        offset_text(d.ycc_to_rgb_offset0),
+        offset_text(d.ycc_to_rgb_offset1),
+        offset_text(d.ycc_to_rgb_offset2),
+    ];
+    put_list(f, "ycc_to_rgb_offset", &offsets);
+    let lms = vec![
+        format!("{}/16384", d.rgb_to_lms_coef0),
+        format!("{}/16384", d.rgb_to_lms_coef1),
+        format!("{}/16384", d.rgb_to_lms_coef2),
+        format!("{}/16384", d.rgb_to_lms_coef3),
+        format!("{}/16384", d.rgb_to_lms_coef4),
+        format!("{}/16384", d.rgb_to_lms_coef5),
+        format!("{}/16384", d.rgb_to_lms_coef6),
+        format!("{}/16384", d.rgb_to_lms_coef7),
+        format!("{}/16384", d.rgb_to_lms_coef8),
+    ];
+    put_list(f, "rgb_to_lms_matrix", &lms);
+    Ok(())
+}
+
+/// The keys and values that ffprobe prints for the metadata of an RPU. `vdr` keeps the mappings
+/// by id, for an RPU that reuses one.
+fn expected_fields(rpu: &Rpu, vdr: &mut Vdr) -> Result<Fields, String> {
+    let mut f = Fields::new();
+    header_fields(&mut f, rpu)?;
+    let id = match &rpu.rpu_data_mapping {
+        Some(m) => {
+            vdr.insert(m.vdr_rpu_id, m.clone());
+            m.vdr_rpu_id
+        }
+        None if vdr.contains_key(&rpu.header.prev_vdr_rpu_id) => rpu.header.prev_vdr_rpu_id,
+        None => 0,
+    };
+    let mapping = vdr.get(&id).ok_or("unknown previous RPU id")?;
+    mapping_fields(&mut f, mapping, rpu.header.coefficient_log2_denom)?;
+    let dm = rpu.vdr_dm_data.as_ref().ok_or("no DM metadata")?;
+    color_fields(&mut f, dm)?;
+    Ok(f)
+}
+
+/// The frame, the index of the side data and the key of a flat ffprobe line, if it is in the
+/// side data list of a frame.
+fn split_side_data(key: &str) -> Option<(usize, usize, &str)> {
+    let rest = key.strip_prefix("frames.frame.")?;
+    let (frame, rest) = rest.split_once('.')?;
+    let rest = rest.strip_prefix("side_data_list.side_data.")?;
+    let (index, leaf) = rest.split_once('.')?;
+    Some((frame.parse().ok()?, index.parse().ok()?, leaf))
+}
+
+/// The keys and values printed under the "Dolby Vision Metadata" side data of each frame.
+fn dovi_blocks(text: &str) -> BTreeMap<usize, Fields> {
+    let lines: Vec<(&str, &str)> = text.lines().filter_map(|l| l.split_once('=')).collect();
+    let mut index = BTreeMap::new();
+    for (key, value) in &lines {
+        let Some((frame, at, leaf)) = split_side_data(key) else {
+            continue;
+        };
+        if leaf == "side_data_type" && *value == "\"Dolby Vision Metadata\"" {
+            let old = index.insert(frame, at);
+            assert!(old.is_none(), "frame {frame}: two metadata blocks");
+        }
+    }
+    let mut blocks: BTreeMap<usize, Fields> = BTreeMap::new();
+    for (key, value) in &lines {
+        let Some((frame, at, leaf)) = split_side_data(key) else {
+            continue;
+        };
+        if index.get(&frame) == Some(&at) && leaf != "side_data_type" {
+            let block = blocks.entry(frame).or_default();
+            block.insert(leaf.to_string(), value.to_string());
+        }
+    }
+    blocks
+}
+
+/// Compares what ffprobe printed for a frame with what we expect; the number of keys compared.
+fn compare_frame(frame: usize, printed: &Fields, want: &Fields) -> usize {
+    let mut compared = 0;
+    for (key, value) in printed {
+        if let Some(expect) = want.get(key) {
+            assert_eq!(value, expect, "frame {frame}: {key}");
+            compared += 1;
+        } else {
+            let known = UNMAPPED.contains(&key.as_str());
+            assert!(known, "frame {frame}: {key} is not compared");
+        }
+    }
+    for key in want.keys() {
+        let seen = printed.contains_key(key);
+        assert!(seen, "frame {frame}: {key} was not printed");
+    }
+    compared
+}
+
+/// Row 4: the metadata that ffprobe (libdav1d, CRC checked) prints for frame N of the AV1 stream
+/// is our parse of RPU N of `p84.bin`, key by key. The frames are in decode order, which is the
+/// display order: the encode has no hidden frames.
+#[test]
+fn av1_probe_matches() {
+    let Some(dir) = av1_dir() else {
+        return;
+    };
+    let split = read_payloads(&dir.join("p84.bin"));
+    let payloads = split.unwrap_or_else(|e| panic!("p84.bin: {e}"));
+    let probe = read_gate_file(&dir, "p84.av1.probe.txt");
+    let blocks = dovi_blocks(&String::from_utf8_lossy(&probe));
+    assert_eq!(blocks.len(), payloads.len(), "frames with metadata");
+    let limits = Limits::default();
+    let cancel = AtomicBool::new(false);
+    let mut vdr = Vdr::new();
+    let mut keys = 0;
+    for (n, payload) in payloads.iter().enumerate() {
+        let parsed = Rpu::parse(payload, &limits, &cancel);
+        let rpu = parsed.unwrap_or_else(|e| panic!("RPU {n}: {e:?}"));
+        let built = expected_fields(&rpu, &mut vdr);
+        let want = built.unwrap_or_else(|e| panic!("RPU {n}: {e}"));
+        let Some(printed) = blocks.get(&n) else {
+            panic!("frame {n}: no metadata");
+        };
+        keys += compare_frame(n, printed, &want);
+    }
+    let n = payloads.len();
+    println!("ffprobe printed our parse of {n} RPUs ({keys} keys)");
 }
