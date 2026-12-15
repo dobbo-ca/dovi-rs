@@ -99,15 +99,14 @@ Bytes in, bytes out; nothing reads a file.
   dropped, `variable_bits(8)` size, 1-bit padding; a payload outside 6..512 bytes is refused).
   The OBU header and size are the caller's.
 - `config`: `DoviConfig::parse` and `write` for the 24-byte `dvcC`, `dvvC` and `dvwC` payloads,
-  and `level(width, height, rate)` from Dolby's levels table, with FFmpeg's `dv_levels` as a
+  and `level(limits, width, height, rate)` from Dolby's levels table, with FFmpeg's `dv_levels` as a
   cross-check in a test. Known difference: level 12 high tier, Dolby 480 against FFmpeg 450.
 - `rewrite` (later): the RPUs keyed by source presentation order in, the RPUs of the copy's
   frames in presentation order out. An RPU of profile 5 or 7 is refused. A dropped frame's RPU
-  goes; its `scene_refresh_flag` moves
-  to the next kept frame (refused if that RPU has no DM data). An RPU with
-  `use_prev_vdr_rpu_flag` 1 is refused: it names decoder state by id, which a re-encode does not
-  keep. A mapping with more than one partition is refused. L5 is scaled (round half up, clamped
-  to 8191). L1, L3 and L4 are kept byte for byte in this version, and the tests measure how far
+  goes; its `scene_refresh_flag` moves to the next kept frame (refused if that RPU has no DM
+  data). An RPU with `use_prev_vdr_rpu_flag` 1 is refused: it names decoder state by id, which a
+  re-encode does not keep. A mapping with more than one partition is refused. L5 is scaled
+  (round half up, clamped to 8191). L1, L3 and L4 are kept byte for byte in this version, and the tests measure how far
   a recompute on the scaled picture would move L1; whether to recompute L1 is an open question.
   `affected_dm_metadata_id` and `current_dm_metadata_id` are copied.
 
