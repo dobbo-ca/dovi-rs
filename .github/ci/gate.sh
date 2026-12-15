@@ -98,7 +98,9 @@ inject=target/debug/examples/inject_hevc
 dovi_tool extract-rpu -i "$out/p84.hevc" -o "$out/p84.extracted.bin"
 test -s "$out/p84.extracted.bin"
 DOVI_GATE_DIR="$out" DOVI_GATE_HEVC=1 cargo test --locked --test gate hevc_extract_matches \
-    -- --nocapture
+    -- --nocapture --exact | tee "$out/extract.txt"
+# The name filter matches nothing if the test is renamed: require that it ran and compared.
+grep -q 'dovi_tool extracted the same 48 RPUs' "$out/extract.txt"
 
 # ffprobe, with the CRC of every RPU checked and a mismatch an error. The flat output has one
 # line per field, so grep counts the frames and the two kinds of Dolby Vision side data.

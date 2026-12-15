@@ -76,8 +76,8 @@ RUN --mount=type=cache,id=dovi-rs-target-ci,sharing=locked,target=/src/target \
 # and libaom (3.6.0). CI only: ffprobe shows the Dolby Vision side data of a stream, ffmpeg makes
 # the test pattern and the AV1 encode. Debian's own FFmpeg (5.1.3) is not installed. The build
 # is minimal (--disable-everything, then exactly the pieces the gate uses). This stage does not
-# copy the source: it is rebuilt only when this text changes, so the gate job's layer cache
-# (scope dovi-rs-gate) keeps it across runs. The test job never builds it.
+# copy the source, so the gate job's layer cache (scope dovi-rs-gate) reuses it while this text,
+# the base image and the cache entry are unchanged. The test job never builds it.
 FROM rust:1.99.1-bookworm AS ffmpeg
 RUN apt-get update && apt-get install -y --no-install-recommends \
       nasm pkg-config xz-utils "libdav1d-dev=1.0.0-2*" "libaom-dev=3.6.0-1*" \

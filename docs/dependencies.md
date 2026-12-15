@@ -14,5 +14,6 @@ Other crates and tools in the repo, none of them linked into the crate:
 
 FFmpeg, x265 and the Debian libraries are CI only: they are in the gate image, not in the test
 image, and none of them is linked into the crate. The FFmpeg stage is cached with the gate job's
-layers and is rebuilt only when its pinned versions or build script change. The AV1 encoder
+layers and is reused while its pinned versions, build script, base image and cache entry are
+unchanged. The AV1 encoder
 (libaom) is already in the build, for the AV1 gate row.

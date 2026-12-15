@@ -54,8 +54,8 @@ jobs:
   # by .github/ci/gate.sh inside the gate image (the toolchain, dovi_tool, x265 and the pinned
   # FFmpeg build). The image has CARGO_NET_OFFLINE set; the oracle has its own dependencies, so
   # the container runs with it off. The gate has its own cache scope, which holds the FFmpeg
-  # stage: it is built once and read back on later runs, until the pinned versions or the build
-  # script in the Dockerfile change. The toolchain layers are read from the test scope.
+  # stage: later runs reuse it while its Dockerfile text, the base image and the cache entry are
+  # unchanged. The toolchain layers are read from the test scope.
   gate:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
