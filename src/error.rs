@@ -38,6 +38,8 @@ pub enum Reason {
     CompressedDm,
     /// A count or size field is larger than the format allows.
     TooLarge,
+    /// The NAL unit header is not `7C 01`.
+    NalHeader,
 }
 
 pub(crate) type Res<T> = Result<T, Error>;
@@ -65,6 +67,7 @@ impl fmt::Display for Reason {
             Self::RpuType => "rpu_type is not 2",
             Self::CompressedDm => "the DM data is compressed",
             Self::TooLarge => "a count or size field is too large",
+            Self::NalHeader => "the NAL unit header is not 7C 01",
         })
     }
 }

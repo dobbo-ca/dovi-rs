@@ -8,6 +8,9 @@
 //! - `oracle_write_back_matches`: when `<name>.oracle.bin` is next to `<name>.bin`, the RPUs
 //!   that the `dolby_vision` crate wrote back are the same bytes as the source RPUs. The file is
 //!   a list of RPUs, each after its length as 4 bytes, big endian.
+//! - `hevc_extract_matches`: the RPUs that `dovi_tool extract-rpu` reads from the HEVC stream
+//!   with our RPUs injected (`p84.extracted.bin`) are the RPUs of `p84.bin`. With `DOVI_GATE_HEVC`
+//!   set a missing `p84.extracted.bin` fails; without it the test is skipped.
 
 use dovi::Limits;
 use dovi::rpu::Rpu;
@@ -19,10 +22,12 @@ mod common;
 /// A `.bin` file that is not an oracle output.
 fn is_input(path: &Path) -> bool {
     let name = path.to_string_lossy();
-    name.ends_with(".bin") && !name.ends_with(".oracle.bin")
+    let output = name.ends_with(".oracle.bin") || name.ends_with(".extracted.bin");
+    name.ends_with(".bin") && !output
 }
 
-/// The `.bin` files of `DOVI_GATE_DIR`, not the oracle outputs, or `None` if it is not set.
+/// The `.bin` files of `DOVI_GATE_DIR`, not the oracle or extract outputs, or `None` if the
+/// variable is not set.
 fn gate_files() -> Option<Vec<PathBuf>> {
     let Some(dir) = std::env::var_os("DOVI_GATE_DIR") else {
         println!("DOVI_GATE_DIR is not set: gate test skipped");
@@ -131,4 +136,32 @@ fn oracle_write_back_matches() {
             println!("{name}: the oracle wrote the same {total} RPUs");
         }
     }
+}
+
+/// Row 3: the RPUs that `dovi_tool extract-rpu` reads from the HEVC stream made by
+/// `inject_hevc` are the RPUs of `p84.bin`, byte for byte.
+#[test]
+fn hevc_extract_matches() {
+    let Some(dir) = std::env::var_os("DOVI_GATE_DIR") else {
+        println!("DOVI_GATE_DIR is not set: gate test skipped");
+        return;
+    };
+    let source = Path::new(&dir).join("p84.bin");
+    let extracted = Path::new(&dir).join("p84.extracted.bin");
+    let name = extracted.display();
+    if !extracted.exists() {
+        let needed = std::env::var_os("DOVI_GATE_HEVC").is_some();
+        assert!(!needed, "{name}: no extracted RPUs");
+        println!("{name}: no extracted RPUs, skipped");
+        return;
+    }
+    let split = read_payloads(&source);
+    let want = split.unwrap_or_else(|e| panic!("p84.bin: {e}"));
+    let split = read_payloads(&extracted);
+    let got = split.unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!(got.len(), want.len(), "RPU count");
+    for (i, (a, b)) in got.iter().zip(&want).enumerate() {
+        assert!(a == b, "RPU {i}: dovi_tool extracted other bytes");
+    }
+    println!("dovi_tool extracted the same {} RPUs", want.len());
 }

@@ -2,7 +2,7 @@
 //!
 //! The crate has no dependencies, no unsafe code and no panic paths on hostile input. Every call
 //! takes a [`Limits`] and a cancel flag (`&AtomicBool`, set from another thread). See [`rpu`]
-//! for the RPU parser and writer.
+//! for the RPU parser and writer and [`hevc`] for the HEVC NAL unit.
 //!
 //! ```
 //! use dovi::Limits;
@@ -29,6 +29,7 @@
 mod bits;
 mod crc;
 mod error;
+pub mod hevc;
 mod limits;
 pub mod rpu;
 

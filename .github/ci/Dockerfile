@@ -24,7 +24,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY tests/fuzz/Cargo.* tests/fuzz/
 RUN mkdir -p src tests/fuzz/fuzz_targets && touch src/lib.rs \
-    && for t in rpu; do touch tests/fuzz/fuzz_targets/$t.rs; done \
+    && for t in rpu hevc; do touch tests/fuzz/fuzz_targets/$t.rs; done \
     && L=; [ -f tests/fuzz/Cargo.lock ] && L=--locked; cargo fetch $L --manifest-path tests/fuzz/Cargo.toml \
     && rm -rf src tests/fuzz/fuzz_targets
 
@@ -71,6 +71,50 @@ RUN --mount=type=cache,id=dovi-rs-target-ci,sharing=locked,target=/src/target \
 # The examples are built too, so the cross linker runs (a lib alone is not linked).
 RUN --mount=type=cache,id=dovi-rs-target-ci,sharing=locked,target=/src/target \
     find src examples tests -name '*.rs' -exec touch {} + && cargo build --locked --release --target aarch64-unknown-linux-gnu --examples
+
+# FFmpeg 9.1 from the release tarball, checked by SHA-256, with Debian bookworm's libdav1d (1.0.0)
+# and libaom (3.6.0). CI only: ffprobe shows the Dolby Vision side data of a stream, ffmpeg makes
+# the test pattern and the AV1 encode. Debian's own FFmpeg (5.1.3) is not installed. The build
+# is minimal (--disable-everything, then exactly the pieces the gate uses). This stage does not
+# copy the source: it is rebuilt only when this text changes, so the gate job's layer cache
+# (scope dovi-rs-gate) keeps it across runs. The test job never builds it.
+FROM rust:1.99.1-bookworm AS ffmpeg
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      nasm pkg-config xz-utils "libdav1d-dev=1.0.0-2*" "libaom-dev=3.6.0-1*" \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    cd /tmp; \
+    curl -fsSL -o ffmpeg-9.1.tar.xz https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz; \
+    echo "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433  ffmpeg-9.1.tar.xz" \
+      | sha256sum -c -; \
+    tar -xJf ffmpeg-9.1.tar.xz; \
+    cd ffmpeg-9.1; \
+    ./configure --prefix=/opt/ffmpeg --disable-everything --disable-autodetect --disable-network \
+      --disable-doc --disable-debug --enable-libdav1d --enable-libaom \
+      --enable-protocol=file,pipe --enable-demuxer=hevc,ivf --enable-muxer=null,rawvideo,ivf \
+      --enable-parser=hevc,av1 --enable-decoder=hevc,libdav1d,wrapped_avframe,rawvideo \
+      --enable-encoder=libaom_av1,rawvideo --enable-indev=lavfi \
+      --enable-filter=testsrc2,format,scale,null; \
+    make -j"$(nproc)"; \
+    make install; \
+    cd /; rm -rf /tmp/ffmpeg-9.1 /tmp/ffmpeg-9.1.tar.xz
+
+# The gate image: the toolchain, dovi_tool, x265 3.5 and the runtime libraries of FFmpeg from
+# Debian bookworm (the same versions the FFmpeg stage links), and FFmpeg first on PATH. It is
+# built from the toolchain, not from `ci`, so the test job's checks are not repeated.
+FROM toolchain AS gate-tools
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      "x265=3.5-2*" "libdav1d6=1.0.0-2*" "libaom3=3.6.0-1*" \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=dovi-tool /usr/local/bin/dovi_tool /usr/local/bin/dovi_tool
+COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
+ENV PATH=/opt/ffmpeg/bin:$PATH
+RUN ffmpeg -hide_banner -version | head -n 1 && ffprobe -hide_banner -version | head -n 1 \
+    && x265 --version 2>&1 | head -n 1
+
+FROM gate-tools AS gate
+ENV CARGO_NET_OFFLINE=true
+COPY . .
 
 # The arm64 stages are built natively on an arm64 runner (ubuntu-24.04-arm): no emulator.
 FROM toolchain AS native-arm64

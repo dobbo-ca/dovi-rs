@@ -3,6 +3,12 @@
 //! The file is the output of `dovi_tool generate`: Annex B NAL units, each after a start code
 //! (`00 00 01`, with an optional zero byte before it). `generate` drops the 2-byte NAL header
 //! `7C 01`, so a unit starts with the escaped payload; a unit with the header is also taken.
+//! Each unit goes through `dovi::hevc::rpu_from_nal`, with the header put in front if it is
+//! missing.
+
+use dovi::Limits;
+use dovi::hevc::rpu_from_nal;
+use std::sync::atomic::AtomicBool;
 
 /// The NAL unit header of an RPU: type 62.
 const NAL_HEADER: [u8; 2] = [0x7C, 0x01];
@@ -35,24 +41,21 @@ pub fn payloads(data: &[u8]) -> Result<Vec<Vec<u8>>, String> {
             }
         }
         let nal = data.get(start..end).ok_or("bad NAL range")?;
-        out.push(unescape(nal).map_err(|e| format!("NAL {n}: {e}"))?);
+        out.push(payload(nal).map_err(|e| format!("NAL {n}: {e}"))?);
     }
     Ok(out)
 }
 
-/// The NAL without its header and without emulation prevention bytes.
-fn unescape(nal: &[u8]) -> Result<Vec<u8>, String> {
-    let body = nal.strip_prefix(&NAL_HEADER).unwrap_or(nal);
-    let mut out = Vec::with_capacity(body.len());
-    let mut zeros = 0;
-    for b in body {
-        if zeros >= 2 && *b == 3 {
-            zeros = 0;
-            continue;
-        }
-        out.push(*b);
-        zeros = if *b == 0 { zeros + 1 } else { 0 };
+/// The payload of one NAL unit, with or without its header.
+fn payload(nal: &[u8]) -> Result<Vec<u8>, String> {
+    let mut full = Vec::with_capacity(nal.len() + NAL_HEADER.len());
+    if !nal.starts_with(&NAL_HEADER) {
+        full.extend_from_slice(&NAL_HEADER);
     }
+    full.extend_from_slice(nal);
+    let limits = Limits::default();
+    let cancel = AtomicBool::new(false);
+    let out = rpu_from_nal(&full, &limits, &cancel).map_err(|e| e.to_string())?;
     if out.first() != Some(&0x19) {
         return Err("payload does not start with 0x19".to_string());
     }
