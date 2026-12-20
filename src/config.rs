@@ -255,6 +255,32 @@ mod tests {
         assert_eq!(write(&c).unwrap(), P84);
     }
 
+    // Profile 10.4 (an AV1 copy of an 8.4 source), level 9: as P84 but profile 10 (0001010):
+    //   0001010 001001 1 0 1 = 0001 0100 0100 1101 = 14 4D
+    const P104: [u8; 24] = {
+        let mut b = P84;
+        b[2] = 0x14;
+        b
+    };
+
+    #[test]
+    fn profile_10_4_dvvc_round_trips() {
+        let c = parse(&P104).unwrap();
+        assert_eq!((c.dv_profile, c.dv_level), (10, 9));
+        assert_eq!(c.dv_bl_signal_compatibility_id, 4);
+        assert!(c.rpu_present_flag && c.bl_present_flag && !c.el_present_flag);
+        assert_eq!((c.dv_md_compression, c.dv_feature_flags), (0, 0));
+        assert_eq!(c.box_type(), Some(*b"dvvC"));
+        assert_eq!(c.validate(), Ok(()));
+        assert_eq!(write(&c).unwrap(), P104);
+        // Built field by field, as a copy writer does.
+        let built = DoviConfig {
+            dv_profile: 10,
+            ..parse(&P84).unwrap()
+        };
+        assert_eq!(write(&built).unwrap(), P104);
+    }
+
     #[test]
     fn profile_7_dvcc_round_trips() {
         // Profile 7 (0000111), level 6 (000110), rpu, el and bl present: 0E, then 30 | 07.

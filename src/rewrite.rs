@@ -79,6 +79,9 @@ impl Rewriter {
     /// that kept frame has no DM data the call is `Unsupported(SceneCut)`. A kept frame returns
     /// its RPU with the active area (L5) scaled, if the rewriter has a scale; every other field
     /// is unchanged.
+    ///
+    /// What an `Unsupported` result means for the copy (no copy, or a copy without Dolby Vision
+    /// metadata) is the caller's choice; this crate does not make it.
     pub fn push(
         &mut self,
         mut rpu: Rpu,
