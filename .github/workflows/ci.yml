@@ -1,22 +1,33 @@
 name: ci
-on: { pull_request: {}, push: { branches: [main] }, workflow_dispatch: {} }
+on:
+  pull_request: {}
+  push: { branches: [main] }
+  workflow_dispatch: {}
+  # A "/ci" PR comment (pr.yml).
+  workflow_call:
+    inputs:
+      ref:
+        description: PR head to test
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.issue.number || github.ref }}
   cancel-in-progress: true
 jobs:
   # The checks run inside .github/ci/Dockerfile, built with docker buildx on GitHub-hosted runners:
   # ubuntu-24.04 for x86_64 and ubuntu-24.04-arm (native, no emulator) for the arm64 job. dovi-rs
   # has no private dependency: no token, no secret. The layers are saved to the Actions cache (one
   # scope per job).
-  # A PR needs only `test`; arm64 and gate run on main and on workflow_dispatch.
+  # A pull_request run has only `test`; /ci, main and workflow_dispatch also run arm64 and gate.
+  # Only main and dispatch runs save the cache: a /ci run builds PR code and must not write it.
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { lfs: false }
+        with: { lfs: false, ref: '${{ inputs.ref }}', persist-credentials: false }
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
@@ -31,9 +42,7 @@ jobs:
           push: false
           outputs: type=cacheonly
           cache-from: type=gha,scope=dovi-rs-test
-          # Only main and dispatch runs export: a PR's cache is scoped to its ref, so no other PR
-          # could read it, and the export takes about two minutes.
-          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=dovi-rs-test' || '' }}
+          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=dovi-rs-test' || '' }}
 
   # The unit tests on a native aarch64 runner. dovi-rs has no SIMD, so this checks the byte order
   # and integer width assumptions on a second architecture.
@@ -43,7 +52,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { lfs: false }
+        with: { lfs: false, ref: '${{ inputs.ref }}', persist-credentials: false }
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
@@ -58,7 +67,7 @@ jobs:
           push: false
           outputs: type=cacheonly
           cache-from: type=gha,scope=dovi-rs-arm64
-          cache-to: type=gha,mode=max,scope=dovi-rs-arm64
+          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=dovi-rs-arm64' || '' }}
 
   # The gate: dovi_tool and the oracle on the pinned dolby_vision crate against this crate, run
   # by .github/ci/gate.sh as a build step of the gate image (the toolchain, dovi_tool, x265 and the
@@ -72,7 +81,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { lfs: false }
+        with: { lfs: false, ref: '${{ inputs.ref }}', persist-credentials: false }
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
@@ -89,4 +98,4 @@ jobs:
           cache-from: |
             type=gha,scope=dovi-rs-gate
             type=gha,scope=dovi-rs-test
-          cache-to: type=gha,mode=max,scope=dovi-rs-gate
+          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'type=gha,mode=max,scope=dovi-rs-gate' || '' }}
