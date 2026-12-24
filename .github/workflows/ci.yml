@@ -61,11 +61,11 @@ jobs:
           cache-to: type=gha,mode=max,scope=dovi-rs-arm64
 
   # The gate: dovi_tool and the oracle on the pinned dolby_vision crate against this crate, run
-  # by .github/ci/gate.sh inside the gate image (the toolchain, dovi_tool, x265 and the pinned
-  # FFmpeg build). The image has CARGO_NET_OFFLINE set; the oracle has its own dependencies, so
-  # the container runs with it off. The gate has its own cache scope, which holds the FFmpeg
-  # stage: later runs reuse it while its Dockerfile text, the base image and the cache entry are
-  # unchanged. The toolchain layers are read from the test scope.
+  # by .github/ci/gate.sh as a build step of the gate image (the toolchain, dovi_tool, x265 and the
+  # pinned FFmpeg build), so nothing is exported or loaded into Docker. The oracle has its own
+  # dependencies and is built in a layer before the source. The gate has its own cache scope,
+  # which holds the FFmpeg stage: later runs reuse it while its Dockerfile text, the base image
+  # and the cache entry are unchanged. The toolchain layers are read from the test scope.
   gate:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
@@ -84,11 +84,9 @@ jobs:
           context: .
           file: .github/ci/Dockerfile
           target: gate
-          load: true
           push: false
-          tags: dovi-ci:local
+          outputs: type=cacheonly
           cache-from: |
             type=gha,scope=dovi-rs-gate
             type=gha,scope=dovi-rs-test
           cache-to: type=gha,mode=max,scope=dovi-rs-gate
-      - run: docker run --rm -e CARGO_NET_OFFLINE=false dovi-ci:local bash .github/ci/gate.sh

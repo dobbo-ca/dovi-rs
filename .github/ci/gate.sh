@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The gate, run by the gate job inside the gate image (dovi_tool 2.3.4, x265 and the pinned
-# FFmpeg build are in the image).
+# The gate, run as a step of the gate stage of .github/ci/Dockerfile (dovi_tool 2.3.4, x265, the
+# oracle and the pinned FFmpeg build are in the image).
 #
 # Row 1: every RPU that `dovi_tool generate` makes from each fixture parses and writes back to
 #        the same bytes (tests/gate.rs, with DOVI_GATE_DIR set).
@@ -43,22 +43,10 @@ done
 echo "== row 1: parse then write gives the same bytes"
 DOVI_GATE_DIR="$out" cargo test --locked --test gate
 
-echo "== build the dump example and the oracle"
+echo "== build the dump example"
 cargo build --locked --example dump
-lock=.github/ci/oracle/Cargo.lock
-if [ ! -f "$lock" ]; then
-    # First run only: make the lock file, print it for a commit, and fail.
-    cargo generate-lockfile --manifest-path .github/ci/oracle/Cargo.toml
-    echo "$lock is missing; commit this file:" >&2
-    echo "----- BEGIN $lock"
-    cat "$lock"
-    echo "----- END $lock"
-    exit 1
-fi
-CARGO_TARGET_DIR="$PWD/target/oracle" \
-    cargo build --locked --release --manifest-path .github/ci/oracle/Cargo.toml
 dump=target/debug/examples/dump
-oracle=target/oracle/release/oracle
+oracle=/usr/local/bin/oracle
 
 echo "== row 2: dump against the oracle"
 for f in "${fixtures[@]}"; do

@@ -3,8 +3,8 @@
 # The crate has no dependencies, so no step needs a token and no secret reaches the build. Two
 # other crates have dependencies from crates.io: the fuzz crate (libfuzzer-sys) and the oracle
 # (.github/ci/oracle, the dolby_vision crate). The fuzz crate is fetched in its own layer before
-# `COPY . .`, then every later step runs offline. The oracle is built by the gate script, which
-# runs with the network on.
+# `COPY . .`, then every later step runs offline. The oracle is built in the gate-tools stage, from
+# its own directory alone, so a new commit does not build it again.
 # Every tool is installed in a stage before `COPY . .`, so a new commit does not install it again,
 # and the fetch runs from the manifests and lockfiles alone.
 FROM rust:1.99.1-bookworm AS toolchain
@@ -101,7 +101,8 @@ RUN set -eu; \
 
 # The gate image: the toolchain, dovi_tool, x265 3.5 and the runtime libraries of FFmpeg from
 # Debian bookworm (the same versions the FFmpeg stage links), and FFmpeg first on PATH. It is
-# built from the toolchain, not from `ci`, so the test job's checks are not repeated.
+# built from the toolchain, not from `ci`, so the test job's checks are not repeated. The oracle
+# (.github/ci/oracle) is built here, with the network on.
 FROM toolchain AS gate-tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
       "x265=3.5-2*" "libdav1d6=1.0.0-2*" "libaom3=3.6.0-1*" \
@@ -111,10 +112,16 @@ COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
 ENV PATH=/opt/ffmpeg/bin:$PATH
 RUN ffmpeg -hide_banner -version | head -n 1 && ffprobe -hide_banner -version | head -n 1 \
     && x265 --version 2>&1 | head -n 1
+COPY .github/ci/oracle /opt/oracle-src
+RUN CARGO_TARGET_DIR=/tmp/oracle cargo build --locked --release --manifest-path /opt/oracle-src/Cargo.toml \
+    && install -m 0755 /tmp/oracle/release/oracle /usr/local/bin/oracle && rm -rf /tmp/oracle
 
 FROM gate-tools AS gate
 ENV CARGO_NET_OFFLINE=true
 COPY . .
+# The gate runs in the build, so a red gate fails the build. target/ holds large raw video files:
+# remove it, so it goes into no layer and no cache export.
+RUN bash .github/ci/gate.sh && rm -rf target
 
 # The arm64 stages are built natively on an arm64 runner (ubuntu-24.04-arm): no emulator.
 FROM toolchain AS native-arm64
