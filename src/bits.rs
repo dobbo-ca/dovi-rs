@@ -18,13 +18,6 @@ impl<'a> BitReader<'a> {
         Self { data, pos: 0 }
     }
 
-    fn bit(&mut self) -> Res<u8> {
-        let byte = *self.data.get(self.pos / 8).ok_or(Error::TRUNCATED)?;
-        let bit = (byte >> (7 - self.pos % 8)) & 1;
-        self.pos += 1;
-        Ok(bit)
-    }
-
     /// `n` bits (0 to 64) as an unsigned value. A short read moves nothing.
     pub(crate) fn read(&mut self, n: u32) -> Res<u64> {
         if n > 64 {
@@ -34,8 +27,16 @@ impl<'a> BitReader<'a> {
             return Err(Error::TRUNCATED);
         }
         let mut v = 0u64;
-        for _ in 0..n {
-            v = (v << 1) | u64::from(self.bit()?);
+        let mut left = n;
+        while left > 0 {
+            let byte = *self.data.get(self.pos / 8).ok_or(Error::TRUNCATED)?;
+            // The bits of this byte not read yet, and how many of them this field takes.
+            let unread = 8 - (self.pos % 8) as u32;
+            let take = left.min(unread);
+            let bits = (u32::from(byte) >> (unread - take)) & ((1 << take) - 1);
+            v = (v << take) | u64::from(bits);
+            self.pos += take as usize;
+            left -= take;
         }
         Ok(v)
     }
@@ -112,23 +113,18 @@ impl BitWriter {
         }
     }
 
-    fn put_bit(&mut self, bit: bool) -> Res<()> {
-        if self.byte_aligned() {
-            if self.buf.len() >= self.max_bytes {
-                return Err(Error::LimitExceeded);
-            }
-            let len = self.buf.len();
-            if len == self.buf.capacity() {
-                let more = len.max(64).min(self.max_bytes.saturating_sub(len));
-                let grown = self.buf.try_reserve_exact(more);
-                grown.map_err(|_| Error::LimitExceeded)?;
-            }
-            self.buf.push(0);
+    /// Starts the next byte, all zero.
+    fn push_byte(&mut self) -> Res<()> {
+        if self.buf.len() >= self.max_bytes {
+            return Err(Error::LimitExceeded);
         }
-        if bit && let Some(last) = self.buf.last_mut() {
-            *last |= 0x80u8 >> (self.bits & 7);
+        let len = self.buf.len();
+        if len == self.buf.capacity() {
+            let more = len.max(64).min(self.max_bytes.saturating_sub(len));
+            let grown = self.buf.try_reserve_exact(more);
+            grown.map_err(|_| Error::LimitExceeded)?;
         }
-        self.bits += 1;
+        self.buf.push(0);
         Ok(())
     }
 
@@ -137,14 +133,26 @@ impl BitWriter {
         if n > 64 || (n < 64 && (v >> n) != 0) {
             return Err(Error::FIELD_RANGE);
         }
-        for i in (0..n).rev() {
-            self.put_bit(((v >> i) & 1) == 1)?;
+        let mut left = n;
+        while left > 0 {
+            if self.byte_aligned() {
+                self.push_byte()?;
+            }
+            // The free bits of the last byte, and how many of them this field takes.
+            let free = 8 - (self.bits & 7) as u32;
+            let take = left.min(free);
+            left -= take;
+            let chunk = (v >> left) as u8 & (0xFF >> (8 - take));
+            if let Some(last) = self.buf.last_mut() {
+                *last |= chunk << (free - take);
+            }
+            self.bits += take as usize;
         }
         Ok(())
     }
 
     pub(crate) fn write_bool(&mut self, v: bool) -> Res<()> {
-        self.put_bit(v)
+        self.write(1, u64::from(v))
     }
 
     /// Exp-Golomb `ue(v)`.
@@ -190,7 +198,7 @@ impl BitWriter {
     /// Zero bits up to the next byte boundary.
     pub(crate) fn align(&mut self) -> Res<()> {
         while !self.byte_aligned() {
-            self.put_bit(false)?;
+            self.write_bool(false)?;
         }
         Ok(())
     }
@@ -242,6 +250,31 @@ mod tests {
         assert_eq!(r.read(64).unwrap(), u64::MAX);
         assert!(r.read_bool().unwrap());
         assert_eq!(r.bits_left(), 7);
+    }
+
+    /// `write` and `read` move whole chunks of a byte: every width at every bit offset gives
+    /// the bits that one call per bit gives.
+    #[test]
+    fn every_width_at_every_offset() {
+        let v = 0x9E37_79B9_7F4A_7C15u64;
+        for offset in 0..8 {
+            for n in 0..=64 {
+                let low = if n == 64 { v } else { v & ((1 << n) - 1) };
+                let (mut whole, mut single) = (writer(), writer());
+                whole.write(offset, 0).unwrap();
+                whole.write(n, low).unwrap();
+                for i in (0..offset + n).rev() {
+                    single.write_bool(i < n && (low >> i) & 1 == 1).unwrap();
+                }
+                assert_eq!(whole.bit_len(), single.bit_len());
+                assert_eq!(whole.bytes(), single.bytes(), "offset {offset} width {n}");
+                let bytes = whole.into_bytes();
+                let mut r = BitReader::new(&bytes);
+                r.read(offset).unwrap();
+                assert_eq!(r.read(n), Ok(low), "offset {offset} width {n}");
+                assert_eq!(r.position(), (offset + n) as usize);
+            }
+        }
     }
 
     #[test]

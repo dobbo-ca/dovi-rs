@@ -132,9 +132,16 @@ COPY . .
 # (--lib) check the integer width and byte order assumptions of the bit reader and the CRC on a
 # second architecture.
 FROM native-arm64 AS arm64
+COPY --from=dovi-tool /usr/local/bin/dovi_tool /usr/local/bin/dovi_tool
 RUN --mount=type=cache,id=dovi-rs-target-arm64,sharing=locked,target=/src/target \
     find src examples tests -name '*.rs' -exec touch {} + \
     && cargo test --locked --target aarch64-unknown-linux-gnu --lib
+# The bench (examples/bench.rs) on the RPUs of the three fixtures. It prints times and fails only
+# if a round trip changes a byte.
+RUN --mount=type=cache,id=dovi-rs-target-arm64,sharing=locked,target=/src/target \
+    for f in p84 p81 p5; do dovi_tool generate -j .github/ci/fixtures/$f.json -o /tmp/$f.bin; done \
+    && find src examples tests -name '*.rs' -exec touch {} + \
+    && cargo run --locked --release --example bench -- /tmp/p84.bin /tmp/p81.bin /tmp/p5.bin
 
 # Fuzzing (fuzz.yml): nightly and cargo-fuzz, with the targets built into the image. The workflow
 # runs it with `docker create` + `docker start`, so a BuildKit cache hit cannot skip the fuzzing.
