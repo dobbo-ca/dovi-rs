@@ -1,7 +1,9 @@
 name: ci
 on:
-  pull_request: {}
-  push: { branches: [main] }
+  # Cache warm-up only: a push builds the tool stages and saves them, and runs no check.
+  push:
+    branches: [main]
+    paths: [Cargo.toml, Cargo.lock, 'tests/fuzz/Cargo.*', '.github/ci/**', .github/workflows/ci.yml]
   workflow_dispatch: {}
   # A "/ci" PR comment (pr.yml).
   workflow_call:
@@ -20,8 +22,8 @@ jobs:
   # ubuntu-24.04 for x86_64 and ubuntu-24.04-arm (native, no emulator) for the arm64 job. dovi-rs
   # has no private dependency: no token, no secret. The layers are saved to the Actions cache (one
   # scope per job).
-  # A pull_request run has only `test`; /ci, main and workflow_dispatch also run arm64 and gate.
-  # Only main and dispatch runs save the cache: a /ci run builds PR code and must not write it.
+  # /ci and workflow_dispatch run the checks. Only main and dispatch runs save the cache: a /ci
+  # run builds PR code and must not write it.
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -38,7 +40,7 @@ jobs:
         with:
           context: .
           file: .github/ci/Dockerfile
-          target: ci
+          target: ${{ github.event_name == 'push' && 'dovi-tool' || 'ci' }}
           push: false
           outputs: type=cacheonly
           cache-from: type=gha,scope=dovi-rs-test
@@ -47,7 +49,6 @@ jobs:
   # The unit tests on a native aarch64 runner. dovi-rs has no SIMD, so this checks the byte order
   # and integer width assumptions on a second architecture.
   arm64:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -63,7 +64,7 @@ jobs:
         with:
           context: .
           file: .github/ci/Dockerfile
-          target: arm64
+          target: ${{ github.event_name == 'push' && 'toolchain' || 'arm64' }}
           push: false
           outputs: type=cacheonly
           cache-from: type=gha,scope=dovi-rs-arm64
@@ -76,7 +77,6 @@ jobs:
   # which holds the FFmpeg stage: later runs reuse it while its Dockerfile text, the base image
   # and the cache entry are unchanged. The toolchain layers are read from the test scope.
   gate:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -92,7 +92,7 @@ jobs:
         with:
           context: .
           file: .github/ci/Dockerfile
-          target: gate
+          target: ${{ github.event_name == 'push' && 'gate-tools' || 'gate' }}
           push: false
           outputs: type=cacheonly
           cache-from: |
