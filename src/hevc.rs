@@ -52,15 +52,15 @@ pub fn rpu_from_nal(nal: &[u8], limits: &Limits, cancel: &AtomicBool) -> Result<
     let mut budget = Budget::new(limits);
     let mut out = budget.vec::<u8>(body.len())?;
     // As upstream: a 03 is dropped when the two bytes before it in the input are 00 00. The
-    // first two bytes are always kept, so the state starts at non-zero.
-    let (mut p2, mut p1) = (1u8, 1u8);
-    for &b in body {
-        if !(p2 == 0 && p1 == 0 && b == 3) {
-            out.push(b);
+    // spans between those bytes are copied whole.
+    let mut start = 0;
+    for (i, w) in body.windows(3).enumerate() {
+        if w[2] == 3 && w[1] == 0 && w[0] == 0 {
+            out.extend_from_slice(&body[start..i + 2]);
+            start = i + 3;
         }
-        p2 = p1;
-        p1 = b;
     }
+    out.extend_from_slice(&body[start..]);
     Ok(out)
 }
 
@@ -172,6 +172,25 @@ mod tests {
         assert_eq!(got, [0, 0, 3, 0, 3]);
         assert_eq!(unescape(&[0x7C, 1]).unwrap(), []);
         assert_eq!(unescape(&[0x7C, 1, 3, 3]).unwrap(), [3, 3]);
+    }
+
+    /// Every input of up to 9 bytes over 00, 01 and 03 gives what the rule gives byte by byte.
+    #[test]
+    fn unescape_every_short_input() {
+        for len in 0..=9u32 {
+            for n in 0..3u32.pow(len) {
+                let body: Vec<u8> = (0..len)
+                    .map(|i| [0, 1, 3][(n / 3u32.pow(i) % 3) as usize])
+                    .collect();
+                let want: Vec<u8> = (0..body.len())
+                    .filter(|&i| !(i >= 2 && body[i - 2..=i] == [0, 0, 3]))
+                    .map(|i| body[i])
+                    .collect();
+                let mut nal = NAL_HEADER.to_vec();
+                nal.extend_from_slice(&body);
+                assert_eq!(unescape(&nal).unwrap(), want, "{body:02X?}");
+            }
+        }
     }
 
     #[test]
