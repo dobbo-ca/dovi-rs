@@ -121,6 +121,7 @@ impl RpuDataHeader {
     pub(crate) fn validate(&self) -> Res<()> {
         ensure(self.rpu_type == 2)?;
         ensure(self.vdr_rpu_level == 0)?;
+        ensure(self.vdr_seq_info_present_flag && (self.rpu_format & 0x700) == 0)?;
         ensure(self.bl_bit_depth_minus8 == 2)?;
         ensure(self.el_bit_depth_minus8 == 2)?;
         ensure(self.vdr_bit_depth_minus8 <= 6)?;

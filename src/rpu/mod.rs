@@ -781,4 +781,20 @@ pub(crate) mod tests {
         r.remaining = Some(vec![1, 2]);
         assert_eq!(r.write(&limits, &cancel), Err(Error::FIELD_RANGE));
     }
+
+    #[test]
+    fn header_without_bit_depths_is_refused_on_write() {
+        let limits = Limits::default();
+        let cancel = AtomicBool::new(false);
+        let bytes = round_trip(sample_rpu());
+        let mut no_seq_info = parse(&bytes).unwrap();
+        no_seq_info.header.vdr_seq_info_present_flag = false;
+        let mut other_format = parse(&bytes).unwrap();
+        other_format.header.rpu_format |= 0x100;
+        for r in [no_seq_info, other_format] {
+            let written = r.write(&limits, &cancel);
+            let back = written.as_deref().map(parse);
+            assert_eq!(written, Err(Error::FIELD_RANGE), "parsed back: {back:?}");
+        }
+    }
 }
